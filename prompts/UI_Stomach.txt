@@ -1,7 +1,0 @@
-Create a Texturang project for the following texture description:
-
-- Theme: Anime Hand-Drawn Dark Fantasy, Gothic, Medieval, Dungeon Crawler illustration style.
-- Material and Shape: Eldritch Stomach Organ.
-- Style: Bold dark ink contour lines, hand-inked crease lines, chipped bevels, subtle cross-hatching.
-
-Try to re-use existing nodes as much as possible. If necessary, create new nodes in the nodes_paid.py module.

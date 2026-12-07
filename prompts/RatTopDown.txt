@@ -1,8 +1,0 @@
-Create a Texturang project for the following texture description:
-
-- Theme: Anime Hand-Drawn Dark Fantasy, Gothic, Medieval, Dungeon Crawler illustration style.
-- Style: Bold dark ink contour lines, hand-inked crease lines.
-- A top-down view of a nasty Rat that inhabits dark dungeons and eats decaying animal matter.
-- The texture will be used as a UV map for a Rat model, so use a pure black background and focus entirely on the Rat.
-
-Try to re-use existing nodes as much as possible. If necessary, create new nodes in the nodes_paid.py module.
