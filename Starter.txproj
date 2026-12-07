@@ -345,7 +345,24 @@
       ]
     }
   ],
-  "render_jobs": [],
+  "render_jobs": [
+    {
+      "id": "2196c420",
+      "name": "Default Render Job",
+      "texture_ids": [
+        "tex_marble"
+      ],
+      "output_format": "PNG",
+      "start_time": 0.0,
+      "end_time": 0.0,
+      "fps": 30,
+      "enabled": true,
+      "override_width": null,
+      "override_height": null,
+      "output_dir": null,
+      "sub_directory": false
+    }
+  ],
   "textures": [
     {
       "id": "tex_marble",
@@ -455,13 +472,13 @@
             "text": "T",
             "x": 0.5,
             "y": 0.5,
-            "font": "Custom File",
-            "font_path": "C:/dat/texturang/fonts/alice.ttf",
+            "font": "Serif",
+            "font_path": "",
             "size": 360,
             "align": "Center",
             "valign": "Middle",
             "bold": true,
-            "italic": true,
+            "italic": false,
             "filled": true,
             "fill_color": [
               235,
@@ -541,7 +558,7 @@
       ],
       "comments": [],
       "selected_node_id": "27bb0286",
-      "revision": 179,
+      "revision": 192,
       "time": 0.0
     }
   ]
