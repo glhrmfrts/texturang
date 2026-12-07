@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore Texturang&#x27;s procedural node library, project palettes, subgraphs, timeline animation, and headless rendering.">
+  <title>Features — Texturang</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="site-brand" href="index.html">Texturang</a>
+      <nav class="site-nav" aria-label="Primary">
+          <a href="index.html">Home</a>
+          <a href="features.html" aria-current="page">Features</a>
+          <a href="getting-started.html">Getting Started</a>
+          <a href="about.html">About</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+<h1 id="features">Features</h1>
+
+<p>Texturang is designed as an everyday workhorse for procedural textures and stylized 2D/3D game assets.</p>
+
+<h2 id="procedural-node-library">Procedural Node Library</h2>
+
+<p>Over <strong>100 built-in nodes</strong> organized by role:</p>
+
+<table>
+<thead><tr><th>Category</th><th>Highlights</th></tr></thead>
+<tbody>
+<tr><td><strong>Generators</strong></td><td><code>FBMNoise</code>, <code>OpenSimplexNoise</code>, <code>WorleyNoise</code>, <code>BrickGrid</code>, <code>Gradient</code>, <code>NoiseLayer</code>, <code>ShaderToy</code></td></tr>
+<tr><td><strong>Stylized</strong></td><td><code>InkedStoneGrid</code>, <code>InkedRadialStone</code>, <code>TimberPlankGrid</code>, <code>UniformWornTimber</code>, <code>IronReinforcement</code>, <code>CrossHatch</code>, <code>HatchingCracks</code>, <code>SobelOutline</code>, <code>XDoGLines</code>, <code>PaperGrain</code>, <code>Quantize</code></td></tr>
+<tr><td><strong>Modifiers</strong></td><td><code>DomainWarp</code>, <code>BevelRelief</code>, <code>GaussianBlur</code>, <code>Filter</code>, <code>Vignette</code>, <code>Invert</code>, <code>TextureBombing</code>, <code>TransformRotate</code>, <code>TransformFlip</code>, <code>ObjectMatting</code></td></tr>
+<tr><td><strong>Color &amp; Palettes</strong></td><td><code>ThemePalette</code>, <code>PaletteColor</code>, <code>ColorRamp</code>, <code>Blend</code>, <code>SampleColor</code>, <code>ConstantColor</code></td></tr>
+<tr><td><strong>Primitives</strong></td><td><code>DrawRectangle</code>, <code>DrawCircle</code>, <code>DrawEllipse</code>, <code>DrawLine</code>, <code>DrawPolygon</code>, <code>DrawArcPie</code>, <code>DrawTriangle</code>, <code>DrawText</code></td></tr>
+<tr><td><strong>Math &amp; Subgraphs</strong></td><td>Full scalar math suite (<code>MathAdd</code>, <code>MathMul</code>, <code>MathSmoothstep</code>, trig ops) plus reusable <code>SubGraphInput</code> / <code>SubGraphOutput</code> / <code>CallSubGraph</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="project-organization-palettes">Project Organization &amp; Palettes</h2>
+
+<ul>
+<li><strong>Multi-texture projects</strong>: Keep an entire environment or prop set inside one <code>.txproj</code> file, organized into nested folders with live thumbnail previews.</li>
+<li><strong>Shared theme palettes</strong>: Define named color palettes once and drive stone, wood, iron, ink, and accent roles across dozens of textures simultaneously via <code>ThemePalette</code>.</li>
+<li><strong>Reusable subgraphs</strong>: Package common node chains as subgraphs and call them across multiple textures in the same project.</li>
+</ul>
+
+<h2 id="timeline-multi-frame-animation">Timeline &amp; Multi-Frame Animation</h2>
+
+<p>Use the <code>Time</code> node and project FPS settings to animate procedural noise, shader effects, or transitions, then export frame sequences automatically through configured render jobs.</p>
+
+<h2 id="headless-batch-rendering">Headless Batch Rendering</h2>
+
+<p>Every <code>.txproj</code> can store one or more <strong>Render Jobs</strong> specifying target textures, output format (<code>PNG</code>, <code>JPEG</code>, <code>BMP</code>), optional resolution overrides, and frame ranges—ready to run unattended from the terminal.</p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      Texturang v0.1.0 &middot; Procedural Node-Based Texture Studio
+    </div>
+  </footer>
+</body>
+</html>

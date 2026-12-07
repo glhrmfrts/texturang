@@ -1,0 +1,2 @@
+- [ ] Project variables that can be substituted in the nodes parameters.
+- [ ] Branding info when clicking in TEXTURANG label.

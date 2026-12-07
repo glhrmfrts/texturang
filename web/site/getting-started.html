@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Install Texturang, open the studio interface, and run headless texture exports from the command line.">
+  <title>Getting Started — Texturang</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="site-brand" href="index.html">Texturang</a>
+      <nav class="site-nav" aria-label="Primary">
+          <a href="index.html">Home</a>
+          <a href="features.html">Features</a>
+          <a href="getting-started.html" aria-current="page">Getting Started</a>
+          <a href="about.html">About</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+<h1 id="getting-started">Getting Started</h1>
+
+<h2 id="requirements">Requirements</h2>
+
+<p>Texturang runs on Python 3 and uses standard scientific and imaging libraries:</p>
+
+<ul>
+<li><code>numpy &gt;= 2.0.0</code></li>
+<li><code>scipy &gt;= 1.13.0</code></li>
+<li><code>Pillow &gt;= 10.0.0</code></li>
+<li><code>pygame-ce &gt;= 2.5.0</code></li>
+<li><code>onnxruntime &gt;= 1.18.0</code></li>
+<li><code>moderngl &gt;= 5.10.0</code></li>
+</ul>
+
+<h2 id="installation">Installation</h2>
+
+<p>Clone the repository and install the Python dependencies:</p>
+
+<pre><code class="language-bash">git clone &lt;repository-url&gt;
+cd texturang
+pip install -r requirements.txt</code></pre>
+
+<h2 id="launching-the-studio-ui">Launching the Studio UI</h2>
+
+<p>Start the interactive editor:</p>
+
+<pre><code class="language-bash">python main.py</code></pre>
+
+<p>To open a specific project immediately:</p>
+
+<pre><code class="language-bash">python main.py --project projects/Dungeon.txproj</code></pre>
+
+<h3 id="workspace-layout">Workspace Layout</h3>
+
+<ul>
+<li><strong>Left panel</strong>: Project folder tree and texture list with live thumbnail previews.</li>
+<li><strong>Center viewport</strong>: Live preview of the active texture, rebuilt asynchronously in the background.</li>
+<li><strong>Bottom panel</strong>: Interactive node graph editor for wiring nodes and tweaking parameters.</li>
+</ul>
+
+<h2 id="headless-cli-rendering">Headless CLI Rendering</h2>
+
+<p>Export all enabled render jobs in a project without opening a window:</p>
+
+<pre><code class="language-bash">python main.py --project projects/Dungeon.txproj --headless</code></pre>
+
+<p>Filter by a specific render job or texture name, and optionally set a custom output folder:</p>
+
+<pre><code class="language-bash">python main.py \
+  --project projects/Dungeon.txproj \
+  --headless \
+  --render-job &quot;Floor_Radial_Cobble&quot; \
+  --output-dir exports/custom</code></pre>
+
+<h2 id="the-txproj-format">The <code>.txproj</code> Format</h2>
+
+<p>A Texturang project file (<code>.txproj</code>) is a human-readable JSON file containing:</p>
+
+<ul>
+<li><code>palettes</code>: Named color swatches shared across the project.</li>
+<li><code>folders</code>: Hierarchical organization for your texture library.</li>
+<li><code>textures</code>: Node graphs, parameter values, connections, and canvas sizes.</li>
+<li><code>render_jobs</code>: Export presets for single-frame textures, tilesets, or animations.</li>
+</ul>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      Texturang v0.1.0 &middot; Procedural Node-Based Texture Studio
+    </div>
+  </footer>
+</body>
+</html>

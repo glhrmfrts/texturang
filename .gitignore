@@ -1,0 +1,7 @@
+ref
+exports
+*.pyc
+__pycache__
+build/
+dist/
+projects

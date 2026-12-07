@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="The philosophy, technology stack, and open development story behind Texturang.">
+  <title>About — Texturang</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="site-brand" href="index.html">Texturang</a>
+      <nav class="site-nav" aria-label="Primary">
+          <a href="index.html">Home</a>
+          <a href="features.html">Features</a>
+          <a href="getting-started.html">Getting Started</a>
+          <a href="about.html" aria-current="page">About</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+<h1 id="about-texturang">About Texturang</h1>
+
+<p>Texturang is a procedural texture-creation studio inspired by non-destructive node-based workflows (such as Quadspinner Gaea), focused specifically on textures, stylized materials, and repeatable 2D/3D game assets.</p>
+
+<h2 id="philosophy">Philosophy</h2>
+
+<ul>
+<li><strong>Deterministic &amp; Offline</strong>: No cloud dependency, no unpredictable generation—every texture is computed mathematically from explicit seeds and parameters.</li>
+<li><strong>Hackable by Design</strong>: You have the full Python source code. Add new procedural nodes in <code>texturang/</code> using NumPy, SciPy, and Pillow, or customize existing ones to fit your art style.</li>
+<li><strong>Plain-Text Projects</strong>: Storing graphs as <code>.txproj</code> JSON files makes diffing, branching, and collaborating in Git straightforward.</li>
+</ul>
+
+<h2 id="technology-stack">Technology Stack</h2>
+
+<ul>
+<li><strong>Algorithms &amp; Image Math</strong>: <a href="https://numpy.org/">NumPy</a> and <a href="https://scipy.org/">SciPy</a></li>
+<li><strong>Image Manipulation &amp; Export</strong>: <a href="https://python-pillow.org/">Pillow</a></li>
+<li><strong>Interactive UI &amp; Rendering</strong>: <a href="https://pyga.me/">pygame-ce</a> and <a href="https://moderngl.readthedocs.io/">ModernGL</a></li>
+<li><strong>Background Processing</strong>: Python <code>multiprocessing</code></li>
+</ul>
+
+<h2 id="development-note">Development Note</h2>
+
+<blockquote>
+<p>The majority of Texturang&#x27;s number-crunching routines, filters, and generators were built with AI coding assistants under human-directed architecture, UX design, and feature selection—with the goal of empowering artists and developers to generate textures fully procedurally, deterministically, and offline.</p>
+</blockquote>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      Texturang v0.1.0 &middot; Procedural Node-Based Texture Studio
+    </div>
+  </footer>
+</body>
+</html>

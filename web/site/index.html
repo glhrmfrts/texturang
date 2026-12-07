@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Texturang — A procedural, node-based texture creation studio for deterministic, reproducible graphical asset pipelines.">
+  <title>Texturang</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="site-brand" href="index.html">Texturang</a>
+      <nav class="site-nav" aria-label="Primary">
+          <a href="index.html" aria-current="page">Home</a>
+          <a href="features.html">Features</a>
+          <a href="getting-started.html">Getting Started</a>
+          <a href="about.html">About</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+<h1 id="texturang">Texturang</h1>
+
+<p><strong>A procedural, node-based texture studio built for deterministic, reproducible asset pipelines.</strong></p>
+
+<p>Texturang lets you author seamless textures, stylized hand-drawn materials, UI elements, and animated sprite sequences through a non-destructive node graph—entirely offline, version-control friendly, and scriptable from the command line.</p>
+
+<hr>
+
+<h2 id="why-texturang">Why Texturang?</h2>
+
+<ul>
+<li><strong>Non-destructive node graphs</strong> — Wire together generators, filters, color palettes, primitives, and stylized hand-inked nodes without ever baking away your source data.</li>
+<li><strong>Responsive background rendering</strong> — Graph evaluation runs in background Python worker processes so the interface stays smooth while textures rebuild.</li>
+<li><strong>Version-control friendly <code>.txproj</code> files</strong> — Every project is a plain-text JSON file storing multiple textures, folders, palettes, subgraphs, and render jobs.</li>
+<li><strong>Headless CLI pipeline</strong> — Batch-export entire texture packs or multi-frame animations straight from your build script or CI pipeline.</li>
+<li><strong>Deterministic &amp; offline</strong> — Powered by NumPy, SciPy, Pillow, and Pygame. Same seed, same graph, identical pixels—every time.</li>
+</ul>
+
+<hr>
+
+<h2 id="quick-look">Quick Look</h2>
+
+<pre><code class="language-bash"># Install dependencies
+pip install -r requirements.txt
+
+# Launch the Texturang Studio UI
+python main.py
+
+# Or render an entire project headlessly from the CLI
+python main.py --project projects/Dungeon.txproj --headless</code></pre>
+
+<p>Ready to dive in? Read the <a href="features.html">Features</a> overview or jump straight to <a href="getting-started.html">Getting Started</a>.</p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      Texturang v0.1.0 &middot; Procedural Node-Based Texture Studio
+    </div>
+  </footer>
+</body>
+</html>
