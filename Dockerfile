@@ -137,7 +137,8 @@ USER texturang
 
 # Build-time reproducibility & headless OpenGL/ONNX/font verification
 RUN xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24 -ac +extension GLX +render -noreset" \
-    python /app/docker/verify_headless.py
+        python /app/docker/verify_headless.py && \
+    rm -rf /tmp/.X*-lock /tmp/.X11-unix/X* /tmp/xvfb-run.* /tmp/.cache /tmp/.ses /tmp/mat-debug-*.log
 
 ENTRYPOINT ["/usr/local/bin/texturang-entrypoint"]
 CMD ["--help"]

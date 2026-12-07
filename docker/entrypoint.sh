@@ -10,10 +10,15 @@ run_with_xvfb() {
     if [ "${TEXTURANG_NO_XVFB:-0}" = "1" ] || [ -n "${DISPLAY:-}" ]; then
         exec "$@"
     fi
-    exec xvfb-run \
+    # Do NOT `exec` xvfb-run when this script is PID 1:
+    # Xvfb skips sending SIGUSR1 readiness notification when getppid() == 1,
+    # which causes xvfb-run to wait forever. Running xvfb-run as a child (PID > 1)
+    # guarantees Xvfb signals readiness immediately.
+    xvfb-run \
         --auto-servernum \
         --server-args="-screen 0 1280x720x24 -ac +extension GLX +render -noreset" \
         "$@"
+    exit "$?"
 }
 
 # Default invocation: no args or CLI flags (e.g. --project /work/foo.txproj --output-dir /output)
