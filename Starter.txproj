@@ -456,7 +456,7 @@
             "x": 0.5,
             "y": 0.5,
             "font": "Custom File",
-            "font_path": "res://fonts/alice.ttf",
+            "font_path": "C:/dat/texturang/fonts/alice.ttf",
             "size": 360,
             "align": "Center",
             "valign": "Middle",

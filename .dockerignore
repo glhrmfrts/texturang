@@ -1,0 +1,26 @@
+# Version control & editor files
+.git
+.gitignore
+.vscode
+.idea
+
+# Python caches & virtual environments
+__pycache__
+*.py[cod]
+*$py.class
+.venv
+venv
+*.egg-info
+.pytest_cache
+
+# Local build artifacts, exports, and scratch/user directories
+build
+dist
+exports
+projects
+ref
+web
+scripts
+texturang.spec
+requirements-build.txt
+todo.md
