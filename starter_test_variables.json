@@ -1,0 +1,13 @@
+{
+  "*": {
+    "bg_shadow_color": [108,44,64],
+    "bg_mid_color": [184,62,92],
+    "text_fill_color": [204,164,92]
+  },
+  "1": {
+    "bg_mid_color": [128,78,62]
+  },
+  "2": {
+    "text_fill_color": [42,118,88]
+  }
+}

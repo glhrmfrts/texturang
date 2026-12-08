@@ -1,0 +1,572 @@
+{
+  "name": "SelfLogo",
+  "active_texture_id": "tex_marble",
+  "active_palette_id": "pal_palette_amber",
+  "selected_folder": "",
+  "fps": 30,
+  "folders": [],
+  "palettes": [
+    {
+      "id": "pal_palette_amber",
+      "name": "Amber",
+      "colors": [
+        {
+          "name": "Graphite",
+          "color": "343330"
+        },
+        {
+          "name": "Dark Khaki",
+          "color": "45462a"
+        },
+        {
+          "name": "Olive Bark",
+          "color": "7e5920"
+        },
+        {
+          "name": "Amber Earth",
+          "color": "dc851f"
+        },
+        {
+          "name": "Amber Glow",
+          "color": "ffa737"
+        }
+      ]
+    },
+    {
+      "id": "pal_palette_aqua",
+      "name": "Aqua",
+      "colors": [
+        {
+          "name": "Granite",
+          "color": "5c6f68"
+        },
+        {
+          "name": "Muted Teal",
+          "color": "8aa39b"
+        },
+        {
+          "name": "Pearl Aqua",
+          "color": "95d9c3"
+        },
+        {
+          "name": "Aquamarine",
+          "color": "a4f9c8"
+        },
+        {
+          "name": "Soft Cyan",
+          "color": "a7fff6"
+        }
+      ]
+    },
+    {
+      "id": "pal_palette_ceramic",
+      "name": "Ceramic",
+      "colors": [
+        {
+          "name": "Graphite",
+          "color": "333232"
+        },
+        {
+          "name": "Powder Blush",
+          "color": "f7b2ad"
+        },
+        {
+          "name": "Almond Silk",
+          "color": "ceb7b3"
+        },
+        {
+          "name": "Silver",
+          "color": "b7b7b7"
+        },
+        {
+          "name": "Muted Teal",
+          "color": "9abca7"
+        }
+      ]
+    },
+    {
+      "id": "pal_palette_earth",
+      "name": "Earth",
+      "colors": [
+        {
+          "name": "Sage Green",
+          "color": "6da34d"
+        },
+        {
+          "name": "Vintage Grape",
+          "color": "56445d"
+        },
+        {
+          "name": "Dark Cyan",
+          "color": "548687"
+        },
+        {
+          "name": "Muted Teal",
+          "color": "8fbc94"
+        },
+        {
+          "name": "Tea Green",
+          "color": "c5e99b"
+        }
+      ]
+    },
+    {
+      "id": "pal_palette_fire",
+      "name": "Fire",
+      "colors": [
+        {
+          "name": "Black",
+          "color": "000000"
+        },
+        {
+          "name": "Spicy Paprika",
+          "color": "cf5c36"
+        },
+        {
+          "name": "Ash Grey",
+          "color": "a1b0ab"
+        },
+        {
+          "name": "Baltic Blue",
+          "color": "456990"
+        },
+        {
+          "name": "Dark Amaranth",
+          "color": "7d1538"
+        }
+      ]
+    },
+    {
+      "id": "pal_palette_floral",
+      "name": "Floral",
+      "colors": [
+        {
+          "name": "Mauve",
+          "color": "efabff"
+        },
+        {
+          "name": "Plum",
+          "color": "eda2f2"
+        },
+        {
+          "name": "Petal Pink",
+          "color": "dc6bad"
+        },
+        {
+          "name": "Amethyst Smoke",
+          "color": "8c7aa9"
+        },
+        {
+          "name": "Blue Grey",
+          "color": "7192be"
+        }
+      ]
+    },
+    {
+      "id": "pal_palette_jungle",
+      "name": "Jungle",
+      "colors": [
+        {
+          "name": "Dark Teal",
+          "color": "073b3a"
+        },
+        {
+          "name": "Dark Emerald",
+          "color": "0b6e4f"
+        },
+        {
+          "name": "Medium Jungle",
+          "color": "08a045"
+        },
+        {
+          "name": "Moss Green",
+          "color": "6bbf59"
+        },
+        {
+          "name": "Soft Fawn",
+          "color": "ddb771"
+        }
+      ]
+    },
+    {
+      "id": "pal_palette_magic",
+      "name": "Magic",
+      "colors": [
+        {
+          "name": "Dark Magenta",
+          "color": "822e81"
+        },
+        {
+          "name": "Rosewood",
+          "color": "aa6373"
+        },
+        {
+          "name": "Vanilla Custard",
+          "color": "f0f2a6"
+        },
+        {
+          "name": "Dark Amethyst",
+          "color": "392061"
+        },
+        {
+          "name": "Shadow Grey",
+          "color": "1a1b25"
+        }
+      ]
+    },
+    {
+      "id": "pal_palette_mine_amber",
+      "name": "Mine Amber",
+      "colors": [
+        {
+          "name": "Stone Brown",
+          "color": "594f3b"
+        },
+        {
+          "name": "Ash Brown",
+          "color": "776258"
+        },
+        {
+          "name": "Dusty Lavender",
+          "color": "896279"
+        },
+        {
+          "name": "Amethyst Smoke",
+          "color": "9c7ca5"
+        },
+        {
+          "name": "Amber Flame",
+          "color": "f7b801"
+        }
+      ]
+    },
+    {
+      "id": "pal_palette_mine_emerald",
+      "name": "Mine Emerald",
+      "colors": [
+        {
+          "name": "Stone Brown",
+          "color": "594f3b"
+        },
+        {
+          "name": "Ash Brown",
+          "color": "776258"
+        },
+        {
+          "name": "Dusty Lavender",
+          "color": "896279"
+        },
+        {
+          "name": "Amethyst Smoke",
+          "color": "9c7ca5"
+        },
+        {
+          "name": "Emerald",
+          "color": "4cb963"
+        }
+      ]
+    },
+    {
+      "id": "pal_palette_mine_neutral",
+      "name": "Mine Neutral",
+      "colors": [
+        {
+          "name": "Stone Brown",
+          "color": "594f3b"
+        },
+        {
+          "name": "Ash Brown",
+          "color": "776258"
+        },
+        {
+          "name": "Dusty Lavender",
+          "color": "896279"
+        },
+        {
+          "name": "Amethyst Smoke",
+          "color": "9c7ca5"
+        },
+        {
+          "name": "Periwinkle",
+          "color": "adb2d3"
+        }
+      ]
+    },
+    {
+      "id": "pal_palette_sky",
+      "name": "Sky",
+      "colors": [
+        {
+          "name": "White",
+          "color": "ffffff"
+        },
+        {
+          "name": "Ink Black",
+          "color": "00171f"
+        },
+        {
+          "name": "Deep Space Blue",
+          "color": "003459"
+        },
+        {
+          "name": "Cerulean",
+          "color": "007ea7"
+        },
+        {
+          "name": "Fresh Sky",
+          "color": "00a8e8"
+        }
+      ]
+    },
+    {
+      "id": "pal_palette_snow",
+      "name": "Snow",
+      "colors": [
+        {
+          "name": "Snow",
+          "color": "fffbfe"
+        },
+        {
+          "name": "Grey",
+          "color": "7a7d7d"
+        },
+        {
+          "name": "Dust Grey",
+          "color": "d0cfcf"
+        },
+        {
+          "name": "Charcoal",
+          "color": "565254"
+        },
+        {
+          "name": "White",
+          "color": "ffffff"
+        }
+      ]
+    }
+  ],
+  "render_jobs": [
+    {
+      "id": "2196c420",
+      "name": "Default Render Job",
+      "texture_ids": [
+        "tex_marble"
+      ],
+      "output_format": "PNG",
+      "start_time": 0.0,
+      "end_time": 2.0,
+      "fps": 1,
+      "enabled": true,
+      "override_width": null,
+      "override_height": null,
+      "output_dir": null,
+      "sub_directory": false
+    }
+  ],
+  "textures": [
+    {
+      "id": "tex_marble",
+      "name": "SelfLogo",
+      "width": 512,
+      "height": 512,
+      "folder": "",
+      "is_subgraph": false,
+      "nodes": [
+        {
+          "id": "267911c1",
+          "node_type": "FBMNoise",
+          "title": "Ridge Veins",
+          "x": 50.0,
+          "y": 60.0,
+          "params": {
+            "frequency": 4,
+            "octaves": 6,
+            "persistence": 0.58,
+            "ridge": true,
+            "offset_x": 0.0,
+            "offset_y": 0.0,
+            "seed": 707
+          }
+        },
+        {
+          "id": "b386a624",
+          "node_type": "DomainWarp",
+          "title": "Crystalline Twist",
+          "x": 255.0,
+          "y": 60.0,
+          "params": {
+            "strength": 0.14,
+            "frequency": 3,
+            "seed": 909
+          }
+        },
+        {
+          "id": "50e52d70",
+          "node_type": "Levels",
+          "title": "Sharpen Veins",
+          "x": 460.0,
+          "y": 60.0,
+          "params": {
+            "in_min": 0.15,
+            "in_max": 0.92,
+            "gamma": 1.25,
+            "contrast": 1.35,
+            "invert": false
+          }
+        },
+        {
+          "id": "28133eb2",
+          "node_type": "ColorRamp",
+          "title": "Celestite Glow",
+          "x": 662.0,
+          "y": 58.0,
+          "params": {
+            "color_low": [
+              20,
+              28,
+              54
+            ],
+            "color_mid": [
+              64,
+              138,
+              196
+            ],
+            "color_high": [
+              210,
+              245,
+              255
+            ],
+            "mid_pos": 0.55
+          },
+          "variables": {
+            "color_low": "$bg_shadow_color",
+            "color_mid": "$bg_mid_color"
+          }
+        },
+        {
+          "id": "edf1672a",
+          "node_type": "Output",
+          "title": "Final Output",
+          "x": 1342.2437678628569,
+          "y": 62.12671471896124,
+          "params": {
+            "enable_alpha": true,
+            "alpha_color": [
+              18,
+              20,
+              32
+            ],
+            "threshold": 0.0,
+            "AlphaColor": [
+              18,
+              20,
+              32
+            ],
+            "Alpha": true,
+            "Threshold": 0.0
+          }
+        },
+        {
+          "id": "27bb0286",
+          "node_type": "DrawText",
+          "title": "DrawText",
+          "x": 894.9754302171424,
+          "y": 53.9276457838959,
+          "params": {
+            "text": "T",
+            "x": 0.5,
+            "y": 0.5,
+            "font": "Serif",
+            "font_path": "",
+            "size": 360,
+            "align": "Center",
+            "valign": "Middle",
+            "bold": true,
+            "italic": false,
+            "filled": true,
+            "fill_color": [
+              235,
+              238,
+              245
+            ],
+            "outline_width": 7,
+            "outline_color": [
+              28,
+              34,
+              48
+            ],
+            "spacing": 4,
+            "rotation": 0.0,
+            "tile_wrap": false
+          },
+          "variables": {
+            "fill_color": "$text_fill_color"
+          }
+        },
+        {
+          "id": "e4158360",
+          "node_type": "Vignette",
+          "title": "Vignette",
+          "x": 1126.2676817404076,
+          "y": 62.69734760078481,
+          "params": {
+            "radius": 0.74,
+            "softness": 0.16,
+            "intensity": 1.0,
+            "shape": "Rectangle",
+            "color": [
+              18,
+              20,
+              32
+            ],
+            "center_x": 0.5,
+            "center_y": 0.5,
+            "invert": false
+          }
+        }
+      ],
+      "connections": [
+        {
+          "from_node_id": "267911c1",
+          "from_port": "out",
+          "to_node_id": "b386a624",
+          "to_port": "in"
+        },
+        {
+          "from_node_id": "b386a624",
+          "from_port": "out",
+          "to_node_id": "50e52d70",
+          "to_port": "in"
+        },
+        {
+          "from_node_id": "50e52d70",
+          "from_port": "out",
+          "to_node_id": "28133eb2",
+          "to_port": "in"
+        },
+        {
+          "from_node_id": "28133eb2",
+          "from_port": "out",
+          "to_node_id": "27bb0286",
+          "to_port": "in"
+        },
+        {
+          "from_node_id": "27bb0286",
+          "from_port": "out",
+          "to_node_id": "e4158360",
+          "to_port": "in"
+        },
+        {
+          "from_node_id": "e4158360",
+          "from_port": "out",
+          "to_node_id": "edf1672a",
+          "to_port": "in"
+        }
+      ],
+      "comments": [],
+      "selected_node_id": "27bb0286",
+      "revision": 192,
+      "time": 0.0
+    }
+  ]
+}
