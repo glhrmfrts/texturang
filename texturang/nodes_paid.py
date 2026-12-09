@@ -68,6 +68,10 @@ from texturang.paid_nodes.round_timber_tabletop import eval_round_timber_tableto
 from texturang.paid_nodes.woven_tavern_rug import eval_woven_tavern_rug, SPEC as WOVEN_TAVERN_RUG_SPEC
 from texturang.paid_nodes.tavern_window_mullion import eval_tavern_window_mullion, SPEC as TAVERN_WINDOW_MULLION_SPEC
 from texturang.paid_nodes.tavern_notice_board import eval_tavern_notice_board, SPEC as TAVERN_NOTICE_BOARD_SPEC
+from texturang.paid_nodes.hospital_tile_wall import eval_hospital_tile_wall, SPEC as HOSPITAL_TILE_WALL_SPEC
+from texturang.paid_nodes.hospital_ceiling_grid import eval_hospital_ceiling_grid, SPEC as HOSPITAL_CEILING_GRID_SPEC
+from texturang.paid_nodes.hospital_door_panel import eval_hospital_door_panel, SPEC as HOSPITAL_DOOR_PANEL_SPEC
+from texturang.paid_nodes.hospital_monitor_screen import eval_hospital_monitor_screen, SPEC as HOSPITAL_MONITOR_SCREEN_SPEC
 
 PAID_NODE_SPECS: Tuple[NodeTypeSpec, ...] = (
     THEME_PALETTE_SPEC,
@@ -103,6 +107,10 @@ PAID_NODE_SPECS: Tuple[NodeTypeSpec, ...] = (
     WOVEN_TAVERN_RUG_SPEC,
     TAVERN_WINDOW_MULLION_SPEC,
     TAVERN_NOTICE_BOARD_SPEC,
+    HOSPITAL_TILE_WALL_SPEC,
+    HOSPITAL_CEILING_GRID_SPEC,
+    HOSPITAL_DOOR_PANEL_SPEC,
+    HOSPITAL_MONITOR_SCREEN_SPEC,
 )
 
 
