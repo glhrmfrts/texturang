@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import io
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -13,14 +15,15 @@ from texturang.basic_nodes._common import (
     _resolve_input_or_param_rgb,
     _tile_offsets,
     _to_point_array,
+    resolve_asset,
 )
-from texturang.model import ParamDef, PortDef, RGB
+from texturang.model import ParamDef, PortDef, RGB, is_asset_url
 from texturang.nodes import (
     NodeTypeSpec,
     pil_to_color_array,
 )
 
-_FONT_CACHE: Dict[Tuple[str, str, bool, bool, int], Any] = {}
+_FONT_CACHE: Dict[Tuple[Any, ...], Any] = {}
 
 _FONT_FAMILY_CANDIDATES: Dict[Tuple[str, bool, bool], Tuple[str, ...]] = {
     # Sans-Serif
@@ -57,19 +60,44 @@ def _resolve_font(
     bold: bool,
     italic: bool,
     px_size: int,
+    assets: Optional[Any] = None,
 ) -> Any:
-    """Loads and caches a PIL ImageFont for the requested family/path, style, and pixel size."""
+    """Loads and caches a PIL ImageFont for the requested family/path/asset, style, and pixel size."""
     px_size = max(4, int(px_size))
     clean_path = str(font_path or "").strip()
     clean_fam = str(font_family or "Sans-Serif").strip()
 
-    # Allow passing a direct file path in `font` parameter as well
+    # Allow passing a direct file path or asset:// URL in `font` parameter as well
     if not clean_path and (
-        clean_fam.lower().endswith((".ttf", ".otf", ".ttc", ".fon")) or os.path.isfile(clean_fam)
+        is_asset_url(clean_fam)
+        or clean_fam.lower().endswith((".ttf", ".otf", ".ttc", ".fon"))
+        or os.path.isfile(clean_fam)
     ):
         clean_path = clean_fam
 
-    cache_key = (clean_fam, clean_path, bool(bold), bool(italic), px_size)
+    # Handle embedded asset:// font URL with content-hash caching
+    if clean_path and is_asset_url(clean_path):
+        asset = resolve_asset(clean_path, assets)
+        if asset is not None:
+            raw_bytes = asset.get_bytes()
+            if raw_bytes:
+                digest = hashlib.sha1(raw_bytes).digest()
+                asset_key: Tuple[Any, ...] = ("asset", asset.id, digest, px_size)
+                cached = _FONT_CACHE.get(asset_key)
+                if cached is not None:
+                    return cached
+                if len(_FONT_CACHE) > 128:
+                    _FONT_CACHE.clear()
+                try:
+                    loaded_asset_font = ImageFont.truetype(io.BytesIO(raw_bytes), size=px_size)
+                    _FONT_CACHE[asset_key] = loaded_asset_font
+                    return loaded_asset_font
+                except Exception:
+                    pass
+        # If asset missing or invalid, fall through to family/default fallback
+        clean_path = ""
+
+    cache_key: Tuple[Any, ...] = (clean_fam, clean_path, bool(bold), bool(italic), px_size)
     cached = _FONT_CACHE.get(cache_key)
     if cached is not None:
         return cached
@@ -252,7 +280,7 @@ def eval_draw_text(
         mask_arr = np.asarray(mask_pil, dtype=np.float32) / 255.0
         return {"out": pil_to_color_array(color_pil), "mask": mask_arr}
 
-    font = _resolve_font(font_family, font_path, bold, italic, px_size)
+    font = _resolve_font(font_family, font_path, bold, italic, px_size, assets=params.get("_assets"))
 
     align_h_low = align_h.lower()
     if align_h_low.startswith("l"):

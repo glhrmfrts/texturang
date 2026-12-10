@@ -19,6 +19,7 @@ from texturang.model import (
     ParamDef,
     PortDef,
     Project,
+    ProjectAsset,
     ProjectPalette,
     RGB,
     TextureGraph,
@@ -724,6 +725,30 @@ def _resolve_node_inputs_for_eval(
     return node_inputs
 
 
+def _normalize_assets_map(raw_assets: Any) -> Dict[str, ProjectAsset]:
+    """Converts a serialized list or dict of project assets into an {asset_id: ProjectAsset} map."""
+    out: Dict[str, ProjectAsset] = {}
+    if not raw_assets:
+        return out
+    if isinstance(raw_assets, dict):
+        for aid, item in raw_assets.items():
+            if isinstance(item, ProjectAsset):
+                out[item.id] = item
+            elif isinstance(item, dict):
+                item_copy = dict(item)
+                item_copy.setdefault("id", str(aid))
+                asset = ProjectAsset.from_dict(item_copy)
+                out[asset.id] = asset
+    elif isinstance(raw_assets, (list, tuple)):
+        for item in raw_assets:
+            if isinstance(item, ProjectAsset):
+                out[item.id] = item
+            elif isinstance(item, dict):
+                asset = ProjectAsset.from_dict(item)
+                out[asset.id] = asset
+    return out
+
+
 def evaluate_subgraph_arrays(
     subgraph_dict: Dict[str, Any],
     width: int,
@@ -735,6 +760,7 @@ def evaluate_subgraph_arrays(
     palettes: Optional[List[ProjectPalette]] = None,
     subgraphs_raw: Optional[List[Dict[str, Any]]] = None,
     call_stack: Optional[set] = None,
+    assets: Optional[Any] = None,
 ) -> Dict[str, np.ndarray]:
     """
     Evaluates a subgraph dictionary with the given caller color and mask arrays
@@ -744,6 +770,7 @@ def evaluate_subgraph_arrays(
         load_node_modules()
 
     subgraph = TextureGraph.from_dict(subgraph_dict)
+    assets_map = _normalize_assets_map(assets)
     active_stack = set(call_stack or ()) | {subgraph.id}
     order = subgraph.topological_order()
     outputs_by_node: Dict[str, Dict[str, np.ndarray]] = {}
@@ -764,6 +791,8 @@ def evaluate_subgraph_arrays(
         eval_params["_fps"] = graph_fps
         eval_params["_subgraphs"] = subgraphs_raw or []
         eval_params["_call_stack"] = active_stack
+        if assets_map:
+            eval_params["_assets"] = assets_map
         if palettes:
             eval_params["_palettes"] = palettes
             if node.node_type == "PaletteColor":
@@ -813,6 +842,7 @@ def evaluate_graph(
     graph = TextureGraph.from_dict(graph_dict)
     palettes = [ProjectPalette.from_dict(pd) for pd in graph_dict.get("palettes", [])]
     subgraphs_raw = list(graph_dict.get("subgraphs", []))
+    assets_map = _normalize_assets_map(graph_dict.get("assets"))
     width = int(override_width or graph.width)
     height = int(override_height or graph.height)
     graph_fps = max(1, int(graph_dict.get("fps", 30)))
@@ -840,6 +870,8 @@ def evaluate_graph(
         eval_params["_fps"] = graph_fps
         eval_params["_subgraphs"] = subgraphs_raw
         eval_params["_call_stack"] = {graph.id}
+        if assets_map:
+            eval_params["_assets"] = assets_map
         if palettes:
             eval_params["_palettes"] = palettes
             if node.node_type == "PaletteColor":

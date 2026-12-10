@@ -72,7 +72,7 @@ def eval_subgraph_input(
     tmpl_col: Optional[np.ndarray] = None
     tmpl_mask: Optional[np.ndarray] = None
     if template_path:
-        raw_img = load_cached_image(template_path)
+        raw_img = load_cached_image(template_path, assets=params.get("_assets"))
         if raw_img is not None:
             canvas = raw_img.resize((width, height), Image.Resampling.BILINEAR).convert("RGBA")
             rgba = np.asarray(canvas, dtype=np.float32) / 255.0

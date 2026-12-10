@@ -8,7 +8,8 @@ from typing import Any, Dict, Optional, Tuple
 import moderngl
 import numpy as np
 
-from texturang.model import ParamDef, PortDef
+from texturang.basic_nodes._common import resolve_asset
+from texturang.model import ParamDef, PortDef, is_asset_url
 from texturang.nodes import NodeTypeSpec, ensure_color, ensure_height
 
 _MGL_CTX: Optional[moderngl.Context] = None
@@ -146,6 +147,13 @@ def _load_shader_source(params: Dict[str, Any]) -> Optional[str]:
 
     if "mainImage" in path_str and ("\n" in path_str or "{" in path_str):
         return path_str
+
+    if is_asset_url(path_str):
+        asset = resolve_asset(path_str, params.get("_assets"))
+        if asset is None:
+            return None
+        content = asset.get_text()
+        return content if content.strip() else None
 
     p = Path(path_str)
     if not p.is_file():

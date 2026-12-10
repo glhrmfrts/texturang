@@ -1,16 +1,123 @@
 from __future__ import annotations
 
+import base64
 import copy
 import json
+import mimetypes
 import re
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from texturang.paths import default_exports_dir
 
 RGB = Tuple[int, int, int]
+
+ASSET_URL_PREFIX = "asset://"
+ASSET_KINDS: Tuple[str, ...] = ("image", "font", "text", "binary")
+
+_IMAGE_EXTENSIONS: Set[str] = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".bmp",
+    ".tga",
+    ".tif",
+    ".tiff",
+    ".gif",
+    ".ico",
+    ".dds",
+}
+_FONT_EXTENSIONS: Set[str] = {
+    ".ttf",
+    ".otf",
+    ".ttc",
+    ".fon",
+    ".woff",
+    ".woff2",
+}
+_TEXT_EXTENSIONS: Set[str] = {
+    ".glsl",
+    ".frag",
+    ".vert",
+    ".fs",
+    ".vs",
+    ".shader",
+    ".hlsl",
+    ".wgsl",
+    ".txt",
+    ".json",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".md",
+    ".csv",
+    ".ini",
+    ".cfg",
+    ".py",
+    ".svg",
+}
+
+
+def is_asset_url(value: Any) -> bool:
+    """Returns True if value is a string starting with the 'asset://' scheme."""
+    return isinstance(value, str) and value.strip().lower().startswith(ASSET_URL_PREFIX)
+
+
+def parse_asset_url(value: Any) -> Optional[str]:
+    """Extracts the asset UUID from an 'asset://<uuid>' URL, or returns None."""
+    if not is_asset_url(value):
+        return None
+    stripped = str(value).strip()
+    asset_id = stripped[len(ASSET_URL_PREFIX):].strip().strip("/")
+    return asset_id or None
+
+
+def make_asset_url(asset_id: str) -> str:
+    """Formats an asset UUID into an 'asset://<uuid>' URL."""
+    clean_id = str(asset_id).strip()
+    if clean_id.lower().startswith(ASSET_URL_PREFIX):
+        return clean_id
+    return f"{ASSET_URL_PREFIX}{clean_id}"
+
+
+def infer_asset_kind(filename: str) -> str:
+    """Infers the asset category ('image', 'font', 'text', or 'binary') from filename."""
+    ext = Path(filename or "").suffix.lower()
+    if ext in _IMAGE_EXTENSIONS:
+        return "image"
+    if ext in _FONT_EXTENSIONS:
+        return "font"
+    if ext in _TEXT_EXTENSIONS:
+        return "text"
+    return "binary"
+
+
+def infer_mime_type(filename: str, kind: str = "") -> str:
+    """Infers a MIME type string for the asset filename and kind."""
+    guessed, _ = mimetypes.guess_type(filename or "")
+    if guessed:
+        return guessed
+    ext = Path(filename or "").suffix.lower()
+    if ext == ".ttf":
+        return "font/ttf"
+    if ext == ".otf":
+        return "font/otf"
+    if ext == ".ttc":
+        return "font/collection"
+    if ext in (".glsl", ".frag", ".vert", ".fs", ".vs", ".shader"):
+        return "text/plain"
+    if ext == ".onnx":
+        return "application/octet-stream"
+    if kind == "image":
+        return "image/png"
+    if kind == "font":
+        return "font/ttf"
+    if kind == "text":
+        return "text/plain"
+    return "application/octet-stream"
 
 
 def rgb_to_hex(rgb: RGB) -> str:
@@ -975,14 +1082,192 @@ RenderJob = ProjectRenderJob
 
 
 @dataclass
+class ProjectAsset:
+    """
+    An asset (image, font, text, or binary) embedded inside a .txproj project file
+    as a base64 content string and referenced throughout the project by its UUID
+    via 'asset://<uuid>' URLs.
+    """
+
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    name: str = "Untitled Asset"
+    kind: str = "binary"  # "image", "font", "text", "binary"
+    content_b64: str = ""
+    filename: str = ""
+    mime_type: str = ""
+    size_bytes: int = 0
+
+    def __post_init__(self) -> None:
+        self.id = str(self.id).strip() or str(uuid.uuid4())
+        self.name = str(self.name).strip() or "Untitled Asset"
+        norm_kind = str(self.kind or "").strip().lower()
+        if norm_kind not in ASSET_KINDS:
+            norm_kind = infer_asset_kind(self.filename or self.name)
+        self.kind = norm_kind
+        self.filename = str(self.filename or "").strip() or self.name
+        self.content_b64 = str(self.content_b64 or "").strip()
+        if not self.mime_type:
+            self.mime_type = infer_mime_type(self.filename, self.kind)
+        if self.size_bytes <= 0 and self.content_b64:
+            self.size_bytes = len(self.get_bytes())
+
+    @property
+    def asset_url(self) -> str:
+        return make_asset_url(self.id)
+
+    def get_bytes(self) -> bytes:
+        if not self.content_b64:
+            return b""
+        try:
+            return base64.b64decode(self.content_b64)
+        except Exception:
+            return b""
+
+    def set_bytes(self, raw: bytes) -> None:
+        data = bytes(raw)
+        self.content_b64 = base64.b64encode(data).decode("ascii")
+        self.size_bytes = len(data)
+
+    def get_text(self, encoding: str = "utf-8") -> str:
+        return self.get_bytes().decode(encoding, errors="replace")
+
+    def export_to_file(self, path: str | Path) -> None:
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(self.get_bytes())
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "kind": self.kind,
+            "filename": self.filename,
+            "mime_type": self.mime_type,
+            "size_bytes": self.size_bytes,
+            "content": self.content_b64,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> ProjectAsset:
+        aid = str(data.get("id") or data.get("uuid") or uuid.uuid4())
+        filename = str(data.get("filename", ""))
+        name = str(data.get("name") or filename or "Untitled Asset")
+        raw_b64 = data.get("content")
+        if raw_b64 is None:
+            raw_b64 = data.get("content_b64")
+        if raw_b64 is None:
+            raw_b64 = data.get("data", "")
+        kind = str(data.get("kind") or data.get("type") or infer_asset_kind(filename or name))
+        mime_type = str(data.get("mime_type") or "")
+        size_bytes = int(data.get("size_bytes", 0) or 0)
+        return cls(
+            id=aid,
+            name=name,
+            kind=kind,
+            content_b64=str(raw_b64 or ""),
+            filename=filename or name,
+            mime_type=mime_type,
+            size_bytes=size_bytes,
+        )
+
+    @classmethod
+    def from_file(
+        cls,
+        path: str | Path,
+        *,
+        name: Optional[str] = None,
+        kind: Optional[str] = None,
+        asset_id: Optional[str] = None,
+    ) -> ProjectAsset:
+        p = Path(path)
+        raw = p.read_bytes()
+        resolved_filename = p.name
+        resolved_kind = (
+            str(kind).strip().lower()
+            if kind and str(kind).strip().lower() in ASSET_KINDS
+            else infer_asset_kind(resolved_filename)
+        )
+        return cls(
+            id=asset_id or str(uuid.uuid4()),
+            name=(name or resolved_filename or "Untitled Asset"),
+            kind=resolved_kind,
+            content_b64=base64.b64encode(raw).decode("ascii"),
+            filename=resolved_filename,
+            mime_type=infer_mime_type(resolved_filename, resolved_kind),
+            size_bytes=len(raw),
+        )
+
+    @classmethod
+    def from_bytes(
+        cls,
+        raw: bytes,
+        name: str,
+        *,
+        kind: Optional[str] = None,
+        filename: Optional[str] = None,
+        asset_id: Optional[str] = None,
+    ) -> ProjectAsset:
+        fname = filename or name
+        resolved_kind = (
+            str(kind).strip().lower()
+            if kind and str(kind).strip().lower() in ASSET_KINDS
+            else infer_asset_kind(fname)
+        )
+        data = bytes(raw)
+        return cls(
+            id=asset_id or str(uuid.uuid4()),
+            name=name,
+            kind=resolved_kind,
+            content_b64=base64.b64encode(data).decode("ascii"),
+            filename=fname,
+            mime_type=infer_mime_type(fname, resolved_kind),
+            size_bytes=len(data),
+        )
+
+    def clone(self, new_name: Optional[str] = None) -> ProjectAsset:
+        return ProjectAsset(
+            id=str(uuid.uuid4()),
+            name=new_name or f"{self.name} Copy",
+            kind=self.kind,
+            content_b64=self.content_b64,
+            filename=self.filename,
+            mime_type=self.mime_type,
+            size_bytes=self.size_bytes,
+        )
+
+
+def collect_referenced_asset_ids(
+    graphs: List[Dict[str, Any]],
+) -> Set[str]:
+    """Scans serialized TextureGraph dicts for any 'asset://<uuid>' node parameter values."""
+    referenced: Set[str] = set()
+    for gd in graphs:
+        if not isinstance(gd, dict):
+            continue
+        for nd in gd.get("nodes", []):
+            if not isinstance(nd, dict):
+                continue
+            params = nd.get("params", {})
+            if not isinstance(params, dict):
+                continue
+            for val in params.values():
+                aid = parse_asset_url(val)
+                if aid:
+                    referenced.add(aid)
+    return referenced
+
+
+@dataclass
 class Project:
     name: str = "Untitled Project"
     textures: List[TextureGraph] = field(default_factory=list)
     folders: List[str] = field(default_factory=list)
     palettes: List[ProjectPalette] = field(default_factory=list)
+    assets: List[ProjectAsset] = field(default_factory=list)
     render_jobs: List[ProjectRenderJob] = field(default_factory=list)
     active_texture_id: Optional[str] = None
     active_palette_id: Optional[str] = None
+    active_asset_id: Optional[str] = None
     selected_folder: str = ""
     file_path: Optional[str] = None
     fps: int = 30  # Timeline frames per second
@@ -992,6 +1277,104 @@ class Project:
         self._sync_folders()
         if self.palettes and not any(p.id == self.active_palette_id for p in self.palettes):
             self.active_palette_id = self.palettes[0].id
+        if self.assets and not any(a.id == self.active_asset_id for a in self.assets):
+            self.active_asset_id = self.assets[0].id
+
+    @property
+    def active_asset(self) -> Optional[ProjectAsset]:
+        if not self.assets:
+            return None
+        for a in self.assets:
+            if a.id == self.active_asset_id:
+                return a
+        self.active_asset_id = self.assets[0].id
+        return self.assets[0]
+
+    def add_asset(self, asset: ProjectAsset) -> ProjectAsset:
+        existing_ids = {a.id for a in self.assets}
+        if asset.id in existing_ids:
+            asset.id = str(uuid.uuid4())
+        self.assets.append(asset)
+        self.active_asset_id = asset.id
+        return asset
+
+    def remove_asset(self, asset_id: str) -> bool:
+        target_id = parse_asset_url(asset_id) or str(asset_id)
+        idx = next((i for i, a in enumerate(self.assets) if a.id == target_id), -1)
+        if idx < 0:
+            return False
+        self.assets.pop(idx)
+        if self.active_asset_id == target_id:
+            if self.assets:
+                new_idx = min(idx, len(self.assets) - 1)
+                self.active_asset_id = self.assets[new_idx].id
+            else:
+                self.active_asset_id = None
+        return True
+
+    def get_asset(self, asset_id_or_url: str) -> Optional[ProjectAsset]:
+        if not asset_id_or_url:
+            return None
+        target_id = parse_asset_url(asset_id_or_url) or str(asset_id_or_url).strip()
+        for a in self.assets:
+            if a.id == target_id:
+                return a
+        return None
+
+    def get_assets_by_kind(self, kind: Optional[str] = None) -> List[ProjectAsset]:
+        if not kind or kind == "all":
+            return list(self.assets)
+        norm = str(kind).strip().lower()
+        return [a for a in self.assets if a.kind == norm]
+
+    def import_asset_from_file(
+        self,
+        path: str | Path,
+        *,
+        name: Optional[str] = None,
+        kind: Optional[str] = None,
+    ) -> ProjectAsset:
+        asset = ProjectAsset.from_file(path, name=name, kind=kind)
+        return self.add_asset(asset)
+
+    def get_asset_usage_count(self, asset_id: str) -> int:
+        target_id = parse_asset_url(asset_id) or str(asset_id)
+        count = 0
+        for tex in self.textures:
+            for node in tex.nodes.values():
+                for val in node.params.values():
+                    if parse_asset_url(val) == target_id:
+                        count += 1
+        return count
+
+    def get_textures_referencing_asset(self, asset_id: str) -> List[TextureGraph]:
+        target_id = parse_asset_url(asset_id) or str(asset_id)
+        direct: List[TextureGraph] = []
+        direct_sub_ids: Set[str] = set()
+        for tex in self.textures:
+            used = False
+            for node in tex.nodes.values():
+                for val in node.params.values():
+                    if parse_asset_url(val) == target_id:
+                        used = True
+                        break
+                if used:
+                    break
+            if used:
+                direct.append(tex)
+                if getattr(tex, "is_subgraph", False):
+                    direct_sub_ids.add(tex.id)
+        if not direct_sub_ids:
+            return direct
+        result = list(direct)
+        seen = {t.id for t in result}
+        for tex in self.textures:
+            if tex.id in seen:
+                continue
+            if any(nd.node_type == "CallSubGraph" for nd in tex.nodes.values()):
+                result.append(tex)
+                seen.add(tex.id)
+        return result
 
     @property
     def active_palette(self) -> Optional[ProjectPalette]:
@@ -1173,11 +1556,30 @@ class Project:
 
     def import_project(self, other: Project) -> List[TextureGraph]:
         """
-        Imports all texture graphs (and folder structure) from another Project,
+        Imports all texture graphs (and folder structure + embedded assets) from another Project,
         concatenating them onto this Project's textures list.
         """
         for folder in other.folders:
             self.ensure_folder(folder)
+
+        # Merge embedded assets, remapping colliding UUIDs with different content
+        existing_assets: Dict[str, ProjectAsset] = {a.id: a for a in self.assets}
+        asset_id_remap: Dict[str, str] = {}
+        for asset in other.assets:
+            cloned_asset = ProjectAsset.from_dict(asset.to_dict())
+            existing = existing_assets.get(cloned_asset.id)
+            if existing is not None:
+                if existing.content_b64 == cloned_asset.content_b64:
+                    continue
+                new_aid = str(uuid.uuid4())
+                while new_aid in existing_assets:
+                    new_aid = str(uuid.uuid4())
+                asset_id_remap[asset.id] = new_aid
+                cloned_asset.id = new_aid
+            existing_assets[cloned_asset.id] = cloned_asset
+            self.assets.append(cloned_asset)
+            if not self.active_asset_id:
+                self.active_asset_id = cloned_asset.id
 
         existing_ids: Set[str] = {t.id for t in self.textures}
         id_remap: Dict[str, str] = {}
@@ -1195,14 +1597,19 @@ class Project:
             existing_ids.add(cloned.id)
             imported.append(cloned)
 
-        if id_remap:
+        if id_remap or asset_id_remap:
             for cloned in imported:
                 for node in cloned.nodes.values():
-                    if node.node_type == "CallSubGraph":
+                    if id_remap and node.node_type == "CallSubGraph":
                         for key in ("subgraph_id", "subgraph"):
                             ref_val = str(node.params.get(key, ""))
                             if ref_val in id_remap:
                                 node.params[key] = id_remap[ref_val]
+                    if asset_id_remap:
+                        for pkey, pval in list(node.params.items()):
+                            aid = parse_asset_url(pval)
+                            if aid and aid in asset_id_remap:
+                                node.params[pkey] = make_asset_url(asset_id_remap[aid])
 
         self.textures.extend(imported)
         if not self.active_texture_id and self.textures:
@@ -1381,10 +1788,12 @@ class Project:
             "name": self.name,
             "active_texture_id": self.active_texture_id,
             "active_palette_id": self.active_palette_id,
+            "active_asset_id": self.active_asset_id,
             "selected_folder": self.selected_folder,
             "fps": self.fps,
             "folders": list(self.folders),
             "palettes": [p.to_dict() for p in self.palettes],
+            "assets": [a.to_dict() for a in self.assets],
             "render_jobs": [j.to_dict() for j in self.render_jobs],
             "textures": [t.to_dict() for t in self.textures],
         }
@@ -1394,6 +1803,18 @@ class Project:
         textures = [TextureGraph.from_dict(td) for td in data.get("textures", [])]
         folders = [normalize_folder_path(str(f)) for f in data.get("folders", []) if str(f).strip()]
         palettes = [ProjectPalette.from_dict(pd) for pd in data.get("palettes", [])]
+        raw_assets = data.get("assets", [])
+        assets: List[ProjectAsset] = []
+        if isinstance(raw_assets, list):
+            for ad in raw_assets:
+                if isinstance(ad, dict):
+                    assets.append(ProjectAsset.from_dict(ad))
+        elif isinstance(raw_assets, dict):
+            for aid, ad in raw_assets.items():
+                if isinstance(ad, dict):
+                    ad_copy = dict(ad)
+                    ad_copy.setdefault("id", str(aid))
+                    assets.append(ProjectAsset.from_dict(ad_copy))
         render_jobs = [ProjectRenderJob.from_dict(jd) for jd in data.get("render_jobs", [])]
         sub_ids = {t.id for t in textures if getattr(t, "is_subgraph", False)}
         for j in render_jobs:
@@ -1407,15 +1828,20 @@ class Project:
         active_pal_id = data.get("active_palette_id")
         if not active_pal_id and palettes:
             active_pal_id = palettes[0].id
+        active_asset_id = data.get("active_asset_id")
+        if not active_asset_id and assets:
+            active_asset_id = assets[0].id
         sel_folder = normalize_folder_path(str(data.get("selected_folder", "")))
         return cls(
             name=str(data.get("name", "Loaded Project")),
             textures=textures,
             folders=folders,
             palettes=palettes,
+            assets=assets,
             render_jobs=render_jobs,
             active_texture_id=active_id,
             active_palette_id=active_pal_id,
+            active_asset_id=active_asset_id,
             selected_folder=sel_folder,
             file_path=file_path,
             fps=int(data.get("fps", 30)),

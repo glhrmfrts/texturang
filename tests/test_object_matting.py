@@ -261,23 +261,32 @@ class TestObjectMattingNode(unittest.TestCase):
 
         proj = Project(name="TestProj", textures=[g])
         app = TexturangApp(proj)
+        try:
+            buttons, sliders = app.render_right_inspector()
+            self.assertGreater(len(buttons), 0)
 
-        buttons, sliders = app.render_right_inspector()
-        self.assertGreater(len(buttons), 0)
+            with patch.object(
+                app, "_run_native_file_dialog", return_value=str(self.onnx_path)
+            ) as mock_dialog:
+                # Find and invoke the Browse button callback -> opens Asset Picker dialog
+                for rect, cb in buttons:
+                    if rect.width == 68 and rect.height == 24:
+                        cb()
+                        break
 
-        with patch.object(
-            app, "_run_native_file_dialog", return_value=str(self.onnx_path)
-        ) as mock_dialog:
-            # Find and invoke the Browse button callback
-            for rect, cb in buttons:
-                if rect.width == 68 and rect.height == 24:
-                    cb()
-                    break
+                self.assertIsNotNone(app.asset_picker_state)
+                picker_btns = app.render_asset_picker_modal()
+                ext_cb = next(
+                    cb for _, cb in picker_btns if "_use_external_file_cb" in cb.__qualname__
+                )
+                ext_cb()
 
-            mock_dialog.assert_called_once()
-            _, kwargs = mock_dialog.call_args
-            self.assertEqual(kwargs["filetypes"][0], ("ONNX Model Files", "*.onnx"))
-            self.assertEqual(n_mat.params["model_path"], str(self.onnx_path))
+                mock_dialog.assert_called_once()
+                _, kwargs = mock_dialog.call_args
+                self.assertEqual(kwargs["filetypes"][0], ("ONNX Model Files", "*.onnx"))
+                self.assertEqual(n_mat.params["model_path"], str(self.onnx_path))
+        finally:
+            app.worker.shutdown()
 
 
 if __name__ == "__main__":

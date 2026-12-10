@@ -94,7 +94,7 @@ def eval_read_image(
         ),
     )
 
-    raw_img = load_cached_image(path_str)
+    raw_img = load_cached_image(path_str, assets=params.get("_assets"))
 
     if raw_img is None:
         # Placeholder pattern when no image file is loaded

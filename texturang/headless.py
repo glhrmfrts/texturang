@@ -5,7 +5,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 from PIL import Image
 
-from texturang.model import Project, ProjectRenderJob, TextureGraph
+from texturang.model import (
+    Project,
+    ProjectRenderJob,
+    TextureGraph,
+    collect_referenced_asset_ids,
+)
 from texturang.nodes import evaluate_graph, load_node_modules
 from texturang.basic_nodes.tileset_output import export_tileset_node
 
@@ -146,7 +151,12 @@ def render_project_headless(
                     gdict["time"] = t
                     gdict["fps"] = job.fps
                     gdict["palettes"] = [p.to_dict() for p in project.palettes]
-                    gdict["subgraphs"] = [s.to_dict() for s in project.textures if getattr(s, "is_subgraph", False)]
+                    sub_dicts = [s.to_dict() for s in project.textures if getattr(s, "is_subgraph", False)]
+                    gdict["subgraphs"] = sub_dicts
+                    if project.assets:
+                        ref_ids = collect_referenced_asset_ids([gdict] + sub_dicts)
+                        if ref_ids:
+                            gdict["assets"] = [a.to_dict() for a in project.assets if a.id in ref_ids]
 
                     eff_w = override_width if override_width is not None else job.override_width
                     eff_h = override_height if override_height is not None else job.override_height

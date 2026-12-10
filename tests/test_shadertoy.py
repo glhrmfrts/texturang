@@ -151,6 +151,12 @@ class TestShaderToyNode(unittest.TestCase):
             with patch.object(app, "_run_native_file_dialog", return_value=str(shader_file)) as mock_dlg:
                 with patch.object(app, "_request_texture_rebuild", wraps=app._request_texture_rebuild) as mock_rebuild:
                     browse_cb()
+                    self.assertIsNotNone(app.asset_picker_state)
+                    picker_btns = app.render_asset_picker_modal()
+                    ext_cb = next(
+                        cb for _, cb in picker_btns if "_use_external_file_cb" in cb.__qualname__
+                    )
+                    ext_cb()
                     mock_dlg.assert_called_once()
                     self.assertEqual(st_node.params["path"], str(shader_file))
                     mock_rebuild.assert_called_once()

@@ -7,7 +7,12 @@ import traceback
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from texturang.model import ProjectPalette, TextureGraph
+from texturang.model import (
+    ProjectAsset,
+    ProjectPalette,
+    TextureGraph,
+    collect_referenced_asset_ids,
+)
 from texturang.nodes import evaluate_graph
 
 
@@ -153,14 +158,21 @@ class BackgroundRebuildManager:
         fast_preview_first: bool = False,
         palettes: Optional[List[ProjectPalette]] = None,
         subgraphs: Optional[List[TextureGraph]] = None,
+        assets: Optional[List[ProjectAsset]] = None,
     ) -> None:
         """Enqueues a non-blocking background rebuild of the given TextureGraph."""
         graph_dict = graph.to_dict()
         graph_dict["fps"] = int(getattr(self, "fps", 30))
         if palettes is not None:
             graph_dict["palettes"] = [p.to_dict() for p in palettes]
+        sub_dicts: List[Dict[str, Any]] = []
         if subgraphs is not None:
-            graph_dict["subgraphs"] = [s.to_dict() for s in subgraphs if getattr(s, "is_subgraph", False)]
+            sub_dicts = [s.to_dict() for s in subgraphs if getattr(s, "is_subgraph", False)]
+            graph_dict["subgraphs"] = sub_dicts
+        if assets:
+            ref_ids = collect_referenced_asset_ids([graph_dict] + sub_dicts)
+            if ref_ids:
+                graph_dict["assets"] = [a.to_dict() for a in assets if a.id in ref_ids]
         self.pending_revisions[graph.id] = graph.revision
         q = self._get_queue_for_texture(graph.id)
 

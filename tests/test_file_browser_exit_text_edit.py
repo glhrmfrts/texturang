@@ -16,7 +16,7 @@ class TestFileBrowserExitTextEdit(unittest.TestCase):
 
     def tearDown(self):
         try:
-            if hasattr(self, "app") and self.app.worker.is_alive():
+            if hasattr(self, "app") and hasattr(self.app, "worker"):
                 self.app.worker.shutdown()
         except Exception:
             pass
@@ -49,16 +49,15 @@ class TestFileBrowserExitTextEdit(unittest.TestCase):
         self.assertEqual(app.project.textures[0].name, "RenamedTex")
 
     def test_browse_image_path_when_editing_path_replaces_value_with_browser_result(self):
-        """When user is in text-edit state for image path, opening file browser exits text edit and applies chosen file."""
+        """When user is in text-edit state for image path, opening Browse exits text edit and applying 'Use external file' sets chosen file."""
         app, node = self._create_app_with_image_node()
 
         # Simulate user entering text-edit state on the path
         app.text_edit = ("node_param_path", f"{node.id}:path", "partially_typed_rubbish")
         self.assertTrue(app.is_typing_text)
 
-        # Trigger browse callback
+        # Trigger browse callback -> opens Asset Picker dialog and exits text edit
         insp_btns, _ = app.render_right_inspector()
-        # Find Browse button for path
         browse_btn_cb = None
         for brect, cb in insp_btns:
             if "_browse_param_cb" in cb.__qualname__:
@@ -66,18 +65,33 @@ class TestFileBrowserExitTextEdit(unittest.TestCase):
                 break
 
         self.assertIsNotNone(browse_btn_cb, "Should find browse button callback")
+        browse_btn_cb()
+
+        # Text edit state must be cleanly exited and asset picker modal open
+        self.assertIsNone(app.text_edit)
+        self.assertFalse(app.is_typing_text)
+        self.assertIsNotNone(app.asset_picker_state)
+
+        # Click 'Use external file' inside the Asset Picker dialog
+        picker_btns = app.render_asset_picker_modal()
+        ext_cb = None
+        for brect, cb in picker_btns:
+            if "_use_external_file_cb" in cb.__qualname__:
+                ext_cb = cb
+                break
+        self.assertIsNotNone(ext_cb, "Should find 'Use external file' button callback")
 
         with patch.object(app, "_run_native_file_dialog", return_value="C:/assets/final_texture.png"):
-            browse_btn_cb()
+            ext_cb()
 
-        # Text edit state must be cleanly exited
+        self.assertIsNone(app.asset_picker_state)
         self.assertIsNone(app.text_edit)
         self.assertFalse(app.is_typing_text)
         # Final value must be the file browser result, NOT the partially typed text
         self.assertEqual(node.params["path"], "C:/assets/final_texture.png")
 
     def test_browse_image_path_cancelled_preserves_initial_value_and_exits_text_edit(self):
-        """When user cancels the file browser, text-edit state is exited and original value is preserved."""
+        """When user cancels the file browser via Asset Picker, text-edit state is exited and original value is preserved."""
         app, node = self._create_app_with_image_node()
         self.assertEqual(node.params["path"], "initial_texture.png")
 
@@ -92,10 +106,16 @@ class TestFileBrowserExitTextEdit(unittest.TestCase):
                 break
 
         self.assertIsNotNone(browse_btn_cb)
+        browse_btn_cb()
+        self.assertIsNotNone(app.asset_picker_state)
+
+        picker_btns = app.render_asset_picker_modal()
+        ext_cb = next((cb for _, cb in picker_btns if "_use_external_file_cb" in cb.__qualname__), None)
+        self.assertIsNotNone(ext_cb)
 
         # Simulate cancelling file browser (returns None)
         with patch.object(app, "_run_native_file_dialog", return_value=None):
-            browse_btn_cb()
+            ext_cb()
 
         self.assertIsNone(app.text_edit)
         self.assertFalse(app.is_typing_text)
@@ -213,7 +233,7 @@ class TestFileBrowserExitTextEdit(unittest.TestCase):
         self.assertEqual(app.project.textures[0].nodes[node_id].title, "RenamedNode")
 
     def test_event_click_browse_button_in_inspector_exits_text_edit(self):
-        """Clicking the Browse button in inspector via pygame event loop exits text edit and applies chosen file."""
+        """Clicking the Browse button in inspector via pygame event loop exits text edit and opens Asset Picker."""
         app, node = self._create_app_with_image_node()
         app.text_edit = ("node_param_path", f"{node.id}:path", "partial_text_draft")
 
@@ -226,18 +246,18 @@ class TestFileBrowserExitTextEdit(unittest.TestCase):
 
         self.assertIsNotNone(browse_rect)
 
-        with patch.object(app, "_run_native_file_dialog", return_value="C:/chosen_texture.png"):
-            pygame.event.post(
-                pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=browse_rect.center)
-            )
-            pygame.event.post(
-                pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=browse_rect.center)
-            )
-            app.run(max_frames=1)
+        pygame.event.post(
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=browse_rect.center)
+        )
+        pygame.event.post(
+            pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=browse_rect.center)
+        )
+        app.run(max_frames=1)
 
         self.assertIsNone(app.text_edit)
         self.assertFalse(app.is_typing_text)
-        self.assertEqual(node.params["path"], "C:/chosen_texture.png")
+        self.assertIsNotNone(app.asset_picker_state)
+        self.assertEqual(node.params["path"], "initial_texture.png")
 
     def test_event_click_browse_in_render_jobs_modal_exits_text_edit(self):
         """Clicking Browse in Render Jobs modal via pygame event loop exits edit and applies chosen directory."""

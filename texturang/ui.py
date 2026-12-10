@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import io
 import math
 import random
 import threading
@@ -11,13 +12,14 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 import pygame
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 Image.init()
 PILLOW_SAVE_FORMATS = sorted(set(Image.SAVE.keys()))
 COMMON_PILLOW_FORMATS = ["PNG", "JPEG", "WEBP", "BMP", "TIFF", "TGA", "GIF"]
 
 from texturang.model import (
+    ASSET_KINDS,
     Connection,
     GraphComment,
     Node,
@@ -25,12 +27,18 @@ from texturang.model import (
     ParamDef,
     PortDef,
     Project,
+    ProjectAsset,
     ProjectPalette,
     ProjectRenderJob,
     RGB,
     TextureGraph,
     TreeEntry,
+    collect_referenced_asset_ids,
     hex_to_rgb,
+    infer_asset_kind,
+    is_asset_url,
+    make_asset_url,
+    parse_asset_url,
     rgb_to_hex,
 )
 from texturang.nodes import (
@@ -184,6 +192,16 @@ class TexturangApp(UIFramework):
         self.selected_palette_color_idx: int = 0
         self.active_palette_rgb_slider: Optional[Tuple[int, pygame.Rect]] = None
 
+        # Assets Modal Window & Asset Picker Dialog state
+        self.assets_modal_open: bool = False
+        self.assets_filter_kind: str = "all"  # "all", "image", "font", "text", "binary"
+        self.assets_list_scroll: int = 0
+        self.assets_list_max_scroll: int = 0
+        self.asset_thumb_surfaces: Dict[Tuple[str, str], pygame.Surface] = {}
+        self.asset_preview_surfaces: Dict[Tuple[str, str], Tuple[Optional[pygame.Surface], str]] = {}
+        self.asset_picker_state: Optional[Dict[str, Any]] = None
+        self._last_asset_picker_click: Optional[Tuple[str, float]] = None
+
         # Custom Size Modal Window state
         self.custom_size_modal_open: bool = False
         self.custom_size_w_str: str = "512"
@@ -290,6 +308,7 @@ class TexturangApp(UIFramework):
             fast_preview_first=fast_preview_first,
             palettes=self.project.palettes,
             subgraphs=self._get_project_subgraphs(),
+            assets=self.project.assets,
         )
 
     def _has_blocking_popup_menu(self) -> bool:
@@ -317,6 +336,7 @@ class TexturangApp(UIFramework):
             td.pop("time", None)
         cleaned.pop("active_texture_id", None)
         cleaned.pop("active_palette_id", None)
+        cleaned.pop("active_asset_id", None)
         cleaned.pop("selected_folder", None)
         return cleaned
 
@@ -360,6 +380,7 @@ class TexturangApp(UIFramework):
         old_sigs: Dict[str, Dict[str, Any]] = {
             t.id: self._texture_eval_signature(t.to_dict()) for t in self.project.textures
         }
+        old_assets: Dict[str, str] = {a.id: a.content_b64 for a in self.project.assets}
         cur_file = self.project.file_path
         # Timeline positions are view state: keep them across undo/redo
         cur_times: Dict[str, float] = {t.id: t.time for t in self.project.textures}
@@ -370,12 +391,20 @@ class TexturangApp(UIFramework):
         self._sync_fps_from_project()
         self.sync_palette_color_nodes(trigger_rebuild=False)
 
+        new_assets: Dict[str, str] = {a.id: a.content_b64 for a in self.project.assets}
+        assets_changed = old_assets != new_assets
+        if assets_changed:
+            self.asset_thumb_surfaces.clear()
+            self.asset_preview_surfaces.clear()
+
         for tex in self.project.textures:
             new_sig = self._texture_eval_signature(tex.to_dict())
+            uses_assets = bool(collect_referenced_asset_ids([tex.to_dict()]))
             needs_rebuild = (
                 tex.id not in old_sigs
                 or old_sigs[tex.id] != new_sig
                 or tex.id not in self.texture_surfaces
+                or (assets_changed and uses_assets)
             )
             if needs_rebuild:
                 next_rev = max(tex.revision, self._max_revision_by_tex.get(tex.id, 1)) + 1
@@ -629,7 +658,7 @@ class TexturangApp(UIFramework):
                     if v is not None and str(v).strip():
                         path_str = str(v).strip()
                         break
-                if not path_str:
+                if not path_str or is_asset_url(path_str):
                     continue
                 try:
                     norm_path = str(Path(path_str).resolve())
@@ -700,6 +729,10 @@ class TexturangApp(UIFramework):
         self.texture_surfaces.clear()
         self.texture_thumbs.clear()
         self.node_thumbs.clear()
+        self.asset_thumb_surfaces.clear()
+        self.asset_preview_surfaces.clear()
+        self.assets_modal_open = False
+        self.asset_picker_state = None
         for tex in self.project.textures:
             self._max_revision_by_tex[tex.id] = tex.revision
             self._request_texture_rebuild(tex, fast_preview_first=False)
@@ -838,6 +871,10 @@ class TexturangApp(UIFramework):
             self.texture_surfaces.clear()
             self.texture_thumbs.clear()
             self.node_thumbs.clear()
+            self.asset_thumb_surfaces.clear()
+            self.asset_preview_surfaces.clear()
+            self.assets_modal_open = False
+            self.asset_picker_state = None
             for tex in self.project.textures:
                 self._max_revision_by_tex[tex.id] = tex.revision
                 self._request_texture_rebuild(tex, fast_preview_first=False)
@@ -1094,6 +1131,18 @@ class TexturangApp(UIFramework):
         return pygame.Rect((self.win_w - mw) // 2, (self.win_h - mh) // 2, mw, mh)
 
     @property
+    def rect_assets_modal(self) -> pygame.Rect:
+        mw = min(880, max(760, self.win_w - 60))
+        mh = min(580, max(480, self.win_h - 60))
+        return pygame.Rect((self.win_w - mw) // 2, (self.win_h - mh) // 2, mw, mh)
+
+    @property
+    def rect_asset_picker_modal(self) -> pygame.Rect:
+        mw = min(660, max(540, self.win_w - 120))
+        mh = min(500, max(400, self.win_h - 100))
+        return pygame.Rect((self.win_w - mw) // 2, (self.win_h - mh) // 2, mw, mh)
+
+    @property
     def rect_custom_size_modal(self) -> pygame.Rect:
         mw, mh = 420, 275
         return pygame.Rect((self.win_w - mw) // 2, (self.win_h - mh) // 2, mw, mh)
@@ -1109,11 +1158,410 @@ class TexturangApp(UIFramework):
         dw, dh = 520, 220
         return pygame.Rect((self.win_w - dw) // 2, (self.win_h - dh) // 2, dw, dh)
 
+    def action_open_assets_modal(self) -> None:
+        self.assets_modal_open = not self.assets_modal_open
+        if self.assets_modal_open:
+            self.palettes_modal_open = False
+            self.render_jobs_modal_open = False
+            self.custom_size_modal_open = False
+            self.asset_picker_state = None
+            self.file_menu_open = False
+            if self.project.assets and not any(
+                a.id == self.project.active_asset_id for a in self.project.assets
+            ):
+                self.project.active_asset_id = self.project.assets[0].id
+
+    def action_open_palettes_modal(self) -> None:
+        self.palettes_modal_open = not self.palettes_modal_open
+        if self.palettes_modal_open:
+            self.assets_modal_open = False
+            self.render_jobs_modal_open = False
+            self.custom_size_modal_open = False
+            self.asset_picker_state = None
+            self.file_menu_open = False
+
+    def _rebuild_textures_using_asset(self, asset_id: str) -> None:
+        for tex in self.project.get_textures_referencing_asset(asset_id):
+            next_rev = max(tex.revision, self._max_revision_by_tex.get(tex.id, 1)) + 1
+            tex.revision = next_rev
+            self._max_revision_by_tex[tex.id] = next_rev
+            self._request_texture_rebuild(tex, fast_preview_first=False)
+
+    def _invalidate_asset_caches(self, asset_id: str) -> None:
+        for k in [key for key in self.asset_thumb_surfaces if key[0] == asset_id]:
+            self.asset_thumb_surfaces.pop(k, None)
+        for k in [key for key in self.asset_preview_surfaces if key[0] == asset_id]:
+            self.asset_preview_surfaces.pop(k, None)
+
+    @staticmethod
+    def _format_byte_size(num_bytes: int) -> str:
+        val = max(0, int(num_bytes))
+        if val < 1024:
+            return f"{val} B"
+        if val < 1024 * 1024:
+            return f"{val / 1024.0:.1f} KB"
+        return f"{val / (1024.0 * 1024.0):.2f} MB"
+
+    @staticmethod
+    def _asset_filetypes_for_kind(kind_hint: Optional[str] = None) -> List[Tuple[str, str]]:
+        if kind_hint == "image":
+            return [
+                ("Image Files", "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tga;*.tif;*.tiff;*.gif"),
+                ("All Files", "*.*"),
+            ]
+        if kind_hint == "font":
+            return [
+                ("Font Files", "*.ttf;*.otf;*.ttc;*.fon"),
+                ("All Files", "*.*"),
+            ]
+        if kind_hint == "text":
+            return [
+                ("Text & Shader Files", "*.glsl;*.frag;*.vert;*.fs;*.vs;*.shader;*.txt;*.json;*.md"),
+                ("All Files", "*.*"),
+            ]
+        if kind_hint == "binary":
+            return [
+                ("ONNX & Binary Files", "*.onnx;*.bin;*.dat"),
+                ("All Files", "*.*"),
+            ]
+        return [
+            (
+                "All Supported Assets",
+                "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tga;*.tif;*.tiff;*.gif;*.ttf;*.otf;*.ttc;*.fon;*.glsl;*.frag;*.vert;*.fs;*.vs;*.shader;*.txt;*.json;*.onnx;*.bin",
+            ),
+            ("Images", "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tga;*.tif;*.tiff;*.gif"),
+            ("Fonts", "*.ttf;*.otf;*.ttc;*.fon"),
+            ("Text / Shaders", "*.glsl;*.frag;*.vert;*.fs;*.vs;*.shader;*.txt;*.json;*.md"),
+            ("Binary / ONNX", "*.onnx;*.bin;*.dat"),
+            ("All Files", "*.*"),
+        ]
+
+    def action_import_asset(
+        self,
+        path: Optional[Union[str, Path]] = None,
+        kind_hint: Optional[str] = None,
+    ) -> Optional[ProjectAsset]:
+        if path is None:
+            chosen = self._run_native_file_dialog(
+                "open",
+                title="Import Project Asset",
+                filetypes=self._asset_filetypes_for_kind(kind_hint),
+            )
+            if not chosen:
+                return None
+            p = Path(chosen)
+        else:
+            p = Path(path)
+        if not p.is_file():
+            self.set_toast_error(f"Asset file not found: {p}")
+            return None
+        try:
+            snap = self.capture_project_snapshot()
+            asset = ProjectAsset.from_file(p, kind=kind_hint if kind_hint in ASSET_KINDS else None)
+            self.project.add_asset(asset)
+            self.push_undo_snapshot(f"Import Asset {asset.name}", snap)
+            if self.assets_filter_kind != "all" and self.assets_filter_kind != asset.kind:
+                self.assets_filter_kind = "all"
+            self.set_toast(
+                f"Imported {asset.kind} asset '{asset.name}' ({self._format_byte_size(asset.size_bytes)})"
+            )
+            return asset
+        except Exception as exc:
+            self.set_toast_error(f"Failed to import asset: {exc}")
+            return None
+
+    def action_replace_asset(
+        self,
+        asset_id: Optional[str] = None,
+        path: Optional[Union[str, Path]] = None,
+    ) -> bool:
+        target = (
+            self.project.get_asset(asset_id)
+            if asset_id
+            else self.project.active_asset
+        )
+        if target is None:
+            return False
+        if path is None:
+            chosen = self._run_native_file_dialog(
+                "open",
+                title=f"Replace Asset '{target.name}'",
+                filetypes=self._asset_filetypes_for_kind(target.kind),
+            )
+            if not chosen:
+                return False
+            p = Path(chosen)
+        else:
+            p = Path(path)
+        if not p.is_file():
+            self.set_toast_error(f"File not found: {p}")
+            return False
+        try:
+            raw = p.read_bytes()
+            snap = self.capture_project_snapshot()
+            target.set_bytes(raw)
+            target.filename = p.name
+            target.mime_type = ProjectAsset.from_bytes(raw, p.name, kind=target.kind).mime_type
+            self.push_undo_snapshot(f"Replace Asset {target.name}", snap)
+            self._invalidate_asset_caches(target.id)
+            self._rebuild_textures_using_asset(target.id)
+            self.set_toast(
+                f"Replaced asset '{target.name}' ({self._format_byte_size(target.size_bytes)})"
+            )
+            return True
+        except Exception as exc:
+            self.set_toast_error(f"Failed to replace asset: {exc}")
+            return False
+
+    def action_export_asset(
+        self,
+        asset_id: Optional[str] = None,
+        path: Optional[Union[str, Path]] = None,
+    ) -> bool:
+        target = (
+            self.project.get_asset(asset_id)
+            if asset_id
+            else self.project.active_asset
+        )
+        if target is None:
+            return False
+        if path is None:
+            default_name = target.filename or target.name
+            chosen = self._run_native_file_dialog(
+                "save",
+                title=f"Export Asset '{target.name}'",
+                initialfile=default_name,
+                filetypes=[("All Files", "*.*")],
+            )
+            if not chosen:
+                return False
+            p = Path(chosen)
+        else:
+            p = Path(path)
+        try:
+            target.export_to_file(p)
+            self.set_toast(f"Exported asset '{target.name}' to {p}")
+            return True
+        except Exception as exc:
+            self.set_toast_error(f"Failed to export asset: {exc}")
+            return False
+
+    def action_delete_asset(self, asset_id: Optional[str] = None) -> bool:
+        target = (
+            self.project.get_asset(asset_id)
+            if asset_id
+            else self.project.active_asset
+        )
+        if target is None:
+            return False
+        tid = target.id
+        tname = target.name
+        affected = self.project.get_textures_referencing_asset(tid)
+        snap = self.capture_project_snapshot()
+        if not self.project.remove_asset(tid):
+            return False
+        self.push_undo_snapshot(f"Delete Asset {tname}", snap)
+        self._invalidate_asset_caches(tid)
+        for tex in affected:
+            next_rev = max(tex.revision, self._max_revision_by_tex.get(tex.id, 1)) + 1
+            tex.revision = next_rev
+            self._max_revision_by_tex[tex.id] = next_rev
+            self._request_texture_rebuild(tex, fast_preview_first=False)
+        self.set_toast(f"Deleted asset '{tname}'.")
+        return True
+
+    def action_set_asset_kind(self, asset_id: str, new_kind: str) -> bool:
+        target = self.project.get_asset(asset_id)
+        if target is None or new_kind not in ASSET_KINDS or target.kind == new_kind:
+            return False
+        snap = self.capture_project_snapshot()
+        target.kind = new_kind
+        self.push_undo_snapshot(f"Set Asset Type ({new_kind})", snap)
+        self._invalidate_asset_caches(target.id)
+        return True
+
+    def action_open_asset_picker(
+        self,
+        node: Node,
+        param_name: str,
+        param_label: str,
+        expected_kind: str,
+        dialog_title: str,
+        dialog_types: List[Tuple[str, str]],
+    ) -> None:
+        self.exit_text_edit_state()
+        self.palettes_modal_open = False
+        self.assets_modal_open = False
+        self.render_jobs_modal_open = False
+        self.custom_size_modal_open = False
+        self.file_menu_open = False
+
+        cur_val = str(node.params.get(param_name, "") or "")
+        preselected = parse_asset_url(cur_val)
+        if preselected and self.project.get_asset(preselected) is None:
+            preselected = None
+        if preselected is None:
+            matching = self.project.get_assets_by_kind(expected_kind)
+            if matching:
+                preselected = matching[0].id
+            elif self.project.assets:
+                preselected = self.project.assets[0].id
+
+        self.asset_picker_state = {
+            "node_id": node.id,
+            "param_name": param_name,
+            "param_label": param_label,
+            "expected_kind": expected_kind,
+            "show_all_kinds": False,
+            "selected_asset_id": preselected,
+            "dialog_title": dialog_title,
+            "dialog_types": dialog_types,
+            "scroll": 0,
+            "max_scroll": 0,
+        }
+        self._last_asset_picker_click = None
+
+    def _get_asset_picker_target_node(self) -> Optional[Node]:
+        state = self.asset_picker_state
+        tex = self.project.active_texture
+        if not state or tex is None:
+            return None
+        return tex.nodes.get(str(state.get("node_id", "")))
+
+    def action_apply_asset_picker_selection(self, asset_id: Optional[str] = None) -> bool:
+        state = self.asset_picker_state
+        if not state:
+            return False
+        chosen_id = asset_id or state.get("selected_asset_id")
+        if not chosen_id:
+            self.set_toast_error("Select an embedded asset first.")
+            return False
+        asset = self.project.get_asset(str(chosen_id))
+        if asset is None:
+            self.set_toast_error("Selected asset no longer exists.")
+            return False
+        nd = self._get_asset_picker_target_node()
+        if nd is None:
+            self.asset_picker_state = None
+            return False
+        pname = str(state["param_name"])
+        plbl = str(state["param_label"])
+        url = make_asset_url(asset.id)
+        self.push_undo_snapshot(f"Set {plbl}")
+        nd.params[pname] = url
+        self.asset_picker_state = None
+        self.poll_watched_files(trigger_rebuild=False)
+        self.trigger_active_rebuild(fast_preview_first=False)
+        self.set_toast(f"Assigned asset '{asset.name}' ({url})")
+        return True
+
+    def action_apply_asset_picker_external_file(self) -> Optional[str]:
+        state = self.asset_picker_state
+        if not state:
+            return None
+        nd = self._get_asset_picker_target_node()
+        pname = str(state["param_name"])
+        plbl = str(state["param_label"])
+        dialog_title = str(state["dialog_title"])
+        dialog_types = list(state["dialog_types"])
+        self.asset_picker_state = None
+        chosen = self._run_native_file_dialog(
+            "open",
+            title=dialog_title,
+            filetypes=dialog_types,
+        )
+        if chosen and nd is not None:
+            self.push_undo_snapshot(f"Set {plbl}")
+            nd.params[pname] = chosen
+            self.poll_watched_files(trigger_rebuild=False)
+            self.trigger_active_rebuild(fast_preview_first=False)
+            return chosen
+        return None
+
+    def _get_asset_thumb_surface(
+        self, asset: ProjectAsset, size: int = 34
+    ) -> Optional[pygame.Surface]:
+        if asset.kind != "image" or not asset.content_b64:
+            return None
+        digest = hashlib.sha1(asset.content_b64.encode("ascii", errors="ignore")).hexdigest()[:16]
+        key = (asset.id, f"{digest}:{size}")
+        cached = self.asset_thumb_surfaces.get(key)
+        if cached is not None:
+            return cached
+        try:
+            raw_bytes = asset.get_bytes()
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                img.load()
+                rgba = img.convert("RGBA")
+                rgba.thumbnail((size, size), Image.Resampling.BILINEAR)
+                surf = pygame.image.frombytes(rgba.tobytes(), rgba.size, "RGBA")
+                if len(self.asset_thumb_surfaces) > 128:
+                    self.asset_thumb_surfaces.clear()
+                self.asset_thumb_surfaces[key] = surf
+                return surf
+        except Exception:
+            return None
+
+    def _get_asset_preview_surface(
+        self, asset: ProjectAsset, max_w: int, max_h: int
+    ) -> Tuple[Optional[pygame.Surface], str]:
+        if not asset.content_b64:
+            return None, "Empty asset"
+        digest = hashlib.sha1(asset.content_b64.encode("ascii", errors="ignore")).hexdigest()[:16]
+        key = (asset.id, f"{digest}:{asset.kind}:{max_w}x{max_h}")
+        cached = self.asset_preview_surfaces.get(key)
+        if cached is not None:
+            return cached
+
+        surf: Optional[pygame.Surface] = None
+        info = ""
+        if asset.kind == "image":
+            try:
+                raw_bytes = asset.get_bytes()
+                with Image.open(io.BytesIO(raw_bytes)) as img:
+                    img.load()
+                    orig_w, orig_h = img.size
+                    orig_mode = img.mode
+                    rgba = img.convert("RGBA")
+                    scale = min(max_w / max(1, orig_w), max_h / max(1, orig_h), 1.0)
+                    nw = max(1, int(round(orig_w * scale)))
+                    nh = max(1, int(round(orig_h * scale)))
+                    resized = rgba.resize((nw, nh), Image.Resampling.BILINEAR)
+                    surf = pygame.image.frombytes(resized.tobytes(), (nw, nh), "RGBA")
+                    info = f"{orig_w} × {orig_h} px  •  {orig_mode}"
+            except Exception as exc:
+                info = f"Invalid image ({exc})"
+        elif asset.kind == "font":
+            try:
+                raw_bytes = asset.get_bytes()
+                pw = max(160, max_w)
+                ph = max(90, max_h)
+                canvas = Image.new("RGBA", (pw, ph), (18, 21, 30, 255))
+                draw = ImageDraw.Draw(canvas)
+                f_lg = ImageFont.truetype(io.BytesIO(raw_bytes), size=30)
+                f_md = ImageFont.truetype(io.BytesIO(raw_bytes), size=18)
+                f_sm = ImageFont.truetype(io.BytesIO(raw_bytes), size=14)
+                draw.text((12, 10), "AaBbCcDdEe 0123456789", font=f_lg, fill=(235, 240, 250, 255))
+                draw.text((12, 52), "The quick brown fox jumps over the lazy dog.", font=f_md, fill=(180, 200, 232, 255))
+                draw.text((12, 82), "TEXTURANG PROCEDURAL STUDIO  !@#$%&*()", font=f_sm, fill=(135, 155, 185, 255))
+                surf = pygame.image.frombytes(canvas.tobytes(), (pw, ph), "RGBA")
+                font_name = " ".join(x for x in f_lg.getname() if x)
+                info = font_name or "TrueType / OpenType Font"
+            except Exception as exc:
+                info = f"Font preview unavailable ({exc})"
+
+        if len(self.asset_preview_surfaces) > 64:
+            self.asset_preview_surfaces.clear()
+        self.asset_preview_surfaces[key] = (surf, info)
+        return surf, info
+
     def action_open_render_jobs_modal(self) -> None:
         self.render_jobs_modal_open = not self.render_jobs_modal_open
         if self.render_jobs_modal_open:
             self.palettes_modal_open = False
+            self.assets_modal_open = False
             self.custom_size_modal_open = False
+            self.asset_picker_state = None
             self.render_job_edit_field = None
             sub_ids = {t.id for t in self.project.textures if getattr(t, "is_subgraph", False)}
             for j in self.project.render_jobs:
@@ -1272,6 +1720,7 @@ class TexturangApp(UIFramework):
             base_output_dir = self.output_dir
             palettes_data = [p.to_dict() for p in self.project.palettes]
             subgraphs_data = [s.to_dict() for s in self._get_project_subgraphs()]
+            assets_by_id = {a.id: a.to_dict() for a in self.project.assets}
 
             for job in jobs_to_run:
                 if self.render_progress_cancel_requested:
@@ -1304,6 +1753,12 @@ class TexturangApp(UIFramework):
                             gdict["fps"] = job.fps
                             gdict["palettes"] = palettes_data
                             gdict["subgraphs"] = subgraphs_data
+                            if assets_by_id:
+                                ref_ids = collect_referenced_asset_ids([gdict] + subgraphs_data)
+                                if ref_ids:
+                                    gdict["assets"] = [
+                                        assets_by_id[aid] for aid in ref_ids if aid in assets_by_id
+                                    ]
 
                             eff_w = job.override_width
                             eff_h = job.override_height
@@ -1558,6 +2013,9 @@ class TexturangApp(UIFramework):
         """
         if self.is_typing_text:
             return
+        if self.assets_modal_open:
+            self.action_delete_asset()
+            return
         if self.palettes_modal_open:
             mrect = self.rect_palettes_modal
             pal = self.project.active_palette
@@ -1745,6 +2203,11 @@ class TexturangApp(UIFramework):
         """
         if self.is_typing_text:
             return
+        if self.assets_modal_open:
+            asset = self.project.active_asset
+            if asset is not None:
+                self.text_edit = ("asset_name", asset.id, asset.name)
+            return
         if self.palettes_modal_open:
             pal = self.project.active_palette
             if not pal:
@@ -1870,6 +2333,11 @@ class TexturangApp(UIFramework):
                     if p.id == tid and p.name != cleaned:
                         self.push_undo_snapshot("Rename Palette", snap)
                         p.name = cleaned
+            elif kind == "asset_name":
+                asset = self.project.get_asset(tid)
+                if asset is not None and asset.name != cleaned:
+                    self.push_undo_snapshot("Rename Asset", snap)
+                    asset.name = cleaned
             elif kind in ("palette_color_name", "palette_color_hex"):
                 parts = tid.split(":", 1)
                 if len(parts) == 2:
@@ -2111,51 +2579,58 @@ class TexturangApp(UIFramework):
             buttons.append((brect, cb))
             x += w + 5
 
-        self.file_btn_rect = pygame.Rect(x, 8, 58, 28)
+        self.file_btn_rect = pygame.Rect(x, 8, 54, 28)
         add_tb_btn(
-            58,
+            54,
             "File",
             self.toggle_file_menu,
             is_active=self.file_menu_open,
         )
         add_tb_btn(
-            84,
+            82,
             "Render Jobs",
             self.action_open_render_jobs_modal,
             is_active=self.render_jobs_modal_open,
             accent=(56, 128, 168),
         )
         add_tb_btn(
-            68,
+            64,
             "Palettes",
-            lambda: setattr(self, "palettes_modal_open", not self.palettes_modal_open),
+            self.action_open_palettes_modal,
             is_active=self.palettes_modal_open,
             accent=(168, 102, 48),
         )
-
-        x += 6
         add_tb_btn(
-            54,
+            58,
+            "Assets",
+            self.action_open_assets_modal,
+            is_active=self.assets_modal_open,
+            accent=(48, 138, 132),
+        )
+
+        x += 4
+        add_tb_btn(
+            50,
             "↶ Undo",
             self.action_undo,
             is_active=bool(self.undo_stack),
             accent=(52, 76, 118),
         )
         add_tb_btn(
-            54,
+            50,
             "↷ Redo",
             self.action_redo,
             is_active=bool(self.redo_stack),
             accent=(52, 76, 118),
         )
 
-        x += 6
+        x += 4
         tex = self.project.active_texture
         cur_w = tex.width if tex else 512
         cur_h = tex.height if tex else 512
         res_lbl = self.font_sm.render("Size:", True, TEXT_MUTED)
         self.screen.blit(res_lbl, (x, 14))
-        x += 32
+        x += 30
         for res_val in (256, 512, 1024):
             def make_res_cb(rv: int) -> Callable[[], None]:
                 def _cb() -> None:
@@ -2171,7 +2646,7 @@ class TexturangApp(UIFramework):
                 return _cb
 
             add_tb_btn(
-                44,
+                40,
                 str(res_val),
                 make_res_cb(res_val),
                 is_active=(cur_w == res_val and cur_h == res_val),
@@ -2179,7 +2654,7 @@ class TexturangApp(UIFramework):
 
         is_custom_res = (cur_w != cur_h) or (cur_w not in (256, 512, 1024))
         add_tb_btn(
-            82,
+            78,
             "Custom Size",
             self.open_custom_size_modal,
             is_active=(self.custom_size_modal_open or is_custom_res),
@@ -2187,11 +2662,11 @@ class TexturangApp(UIFramework):
         )
 
         # FPS text input
-        x += 6
+        x += 4
         fps_lbl = self.font_sm.render("FPS:", True, TEXT_MUTED)
         self.screen.blit(fps_lbl, (x, 14))
         x += fps_lbl.get_width() + 4
-        fps_rect = pygame.Rect(x, 8, 44, 28)
+        fps_rect = pygame.Rect(x, 8, 40, 28)
         self.fps_input_rect = fps_rect
         pygame.draw.rect(self.screen, BG_DARK, fps_rect, border_radius=4)
         pygame.draw.rect(
@@ -2209,32 +2684,32 @@ class TexturangApp(UIFramework):
             fps_txt,
             (fps_rect.x + (fps_rect.w - fps_txt.get_width()) // 2, fps_rect.y + (fps_rect.h - fps_txt.get_height()) // 2),
         )
-        x += fps_rect.w + 5
+        x += fps_rect.w + 4
 
-        x += 6
+        x += 4
         add_tb_btn(
-            64,
+            60,
             "Tile 2x2",
             lambda: setattr(self, "tile_2x2", not self.tile_2x2),
             is_active=self.tile_2x2,
         )
         add_tb_btn(
-            94,
+            88,
             "Pin Selected" if self.preview_selected_node else "View: Output",
             lambda: setattr(self, "preview_selected_node", not self.preview_selected_node),
             is_active=self.preview_selected_node,
             accent=(138, 72, 164),
         )
         add_tb_btn(
-            84,
+            80,
             "+ Add Node",
             lambda: self.open_add_node_menu(self.win_w // 2 - 90, self.win_h - self.graph_panel_h + 40),
             accent=(56, 118, 178),
         )
 
         # Worker status indicator on the right
-        status_w = 190
-        status_rect = pygame.Rect(self.win_w - status_w - 12, 8, status_w, 28)
+        status_w = min(190, max(130, self.win_w - x - 16))
+        status_rect = pygame.Rect(self.win_w - status_w - 10, 8, status_w, 28)
         pygame.draw.rect(self.screen, BG_DARK, status_rect, border_radius=14)
         if self.worker.is_busy:
             pygame.draw.rect(self.screen, ACCENT_AMBER, status_rect, width=1, border_radius=14)
@@ -3207,23 +3682,38 @@ class TexturangApp(UIFramework):
                     or "font" in pdef.label.lower()
                 )
                 cur_path = str(val or "")
+                is_asset_ref = is_asset_url(cur_path)
+                resolved_asset = self.project.get_asset(cur_path) if is_asset_ref else None
                 if is_editing_path:
                     disp_txt = self.text_edit[2] + "|"
+                    disp_col = TEXT_ACCENT
+                elif is_asset_ref:
+                    if resolved_asset is not None:
+                        disp_txt = f"[Asset] {resolved_asset.name}"
+                        disp_col = (110, 212, 188)
+                    else:
+                        disp_txt = "[Missing Asset]"
+                        disp_col = ACCENT_RED
                 elif cur_path:
                     disp_txt = Path(cur_path).name or cur_path
+                    disp_col = TEXT_ACCENT
                 elif is_onnx_param:
                     disp_txt = "(No model selected)"
+                    disp_col = TEXT_MUTED
                 elif is_glsl_param:
                     disp_txt = "(No shader selected)"
+                    disp_col = TEXT_MUTED
                 elif is_font_param:
                     disp_txt = "(System font preset)"
+                    disp_col = TEXT_MUTED
                 else:
                     disp_txt = "(No image selected)"
+                    disp_col = TEXT_MUTED
 
                 p_surf = self.font_sm.render(
                     disp_txt[:26],
                     True,
-                    TEXT_ACCENT if (is_editing_path or cur_path) else TEXT_MUTED,
+                    disp_col,
                 )
                 self.screen.blit(p_surf, (box_rect.x + 6, box_rect.y + 4))
 
@@ -3238,26 +3728,29 @@ class TexturangApp(UIFramework):
                     font_mode: bool = False,
                 ) -> Callable[[], None]:
                     def _browse_param_cb() -> None:
-                        self.exit_text_edit_state()
                         if onnx_mode:
+                            expected_kind = "binary"
                             dialog_title = f"Select ONNX Model for {plbl}"
                             dialog_types = [
                                 ("ONNX Model Files", "*.onnx"),
                                 ("All Files", "*.*"),
                             ]
                         elif glsl_mode:
+                            expected_kind = "text"
                             dialog_title = f"Select GLSL Shader for {plbl}"
                             dialog_types = [
                                 ("GLSL Shader Files", "*.glsl;*.frag;*.fs;*.shader;*.txt"),
                                 ("All Files", "*.*"),
                             ]
                         elif font_mode:
+                            expected_kind = "font"
                             dialog_title = f"Select Font File for {plbl}"
                             dialog_types = [
                                 ("Font Files", "*.ttf;*.otf;*.ttc;*.fon"),
                                 ("All Files", "*.*"),
                             ]
                         else:
+                            expected_kind = "image"
                             dialog_title = f"Select Image for {plbl}"
                             dialog_types = [
                                 (
@@ -3266,16 +3759,14 @@ class TexturangApp(UIFramework):
                                 ),
                                 ("All Files", "*.*"),
                             ]
-                        chosen = self._run_native_file_dialog(
-                            "open",
-                            title=dialog_title,
-                            filetypes=dialog_types,
+                        self.action_open_asset_picker(
+                            nd,
+                            pname,
+                            plbl,
+                            expected_kind=expected_kind,
+                            dialog_title=dialog_title,
+                            dialog_types=dialog_types,
                         )
-                        if chosen:
-                            self.push_undo_snapshot(f"Set {plbl}")
-                            nd.params[pname] = chosen
-                            self.poll_watched_files(trigger_rebuild=False)
-                            self.trigger_active_rebuild(fast_preview_first=False)
 
                     return _browse_param_cb
 
@@ -5488,6 +5979,591 @@ class TexturangApp(UIFramework):
             self.sync_palette_color_nodes(fast_preview_first=True)
 
     # -----------------------------------------------------------------------
+    # Project Assets Modal Window & Asset Picker Dialog
+    # -----------------------------------------------------------------------
+
+    @staticmethod
+    def _asset_kind_style(kind: str) -> Tuple[str, RGB]:
+        norm = str(kind or "binary").lower()
+        if norm == "image":
+            return "IMG", (52, 136, 180)
+        if norm == "font":
+            return "FNT", (156, 96, 218)
+        if norm == "text":
+            return "TXT", (46, 164, 114)
+        return "BIN", (186, 122, 52)
+
+    def _draw_asset_icon(self, rect: pygame.Rect, asset: ProjectAsset) -> None:
+        pygame.draw.rect(self.screen, BG_DARK, rect, border_radius=4)
+        thumb = self._get_asset_thumb_surface(asset, size=max(16, min(rect.w, rect.h) - 4))
+        if thumb is not None:
+            tw, th = thumb.get_size()
+            self.screen.blit(
+                thumb,
+                (rect.x + (rect.w - tw) // 2, rect.y + (rect.h - th) // 2),
+            )
+            pygame.draw.rect(self.screen, BORDER_SUBTLE, rect, width=1, border_radius=4)
+        else:
+            tag, col = self._asset_kind_style(asset.kind)
+            bg_col = (max(18, col[0] // 3), max(20, col[1] // 3), max(28, col[2] // 3))
+            pygame.draw.rect(self.screen, bg_col, rect, border_radius=4)
+            pygame.draw.rect(self.screen, col, rect, width=1, border_radius=4)
+            t_surf = self.font_bold.render(tag, True, col)
+            self.screen.blit(
+                t_surf,
+                (rect.x + (rect.w - t_surf.get_width()) // 2, rect.y + (rect.h - t_surf.get_height()) // 2),
+            )
+
+    def render_assets_modal(self) -> List[Tuple[pygame.Rect, Callable[[], None]]]:
+        """Renders the Project Assets Modal Window (images, fonts, text, binary)."""
+        if not self.assets_modal_open:
+            return []
+
+        buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
+        mrect = self.rect_assets_modal
+        hdr_rect = self.draw_modal_window(
+            mrect,
+            f"PROJECT ASSETS  ({len(self.project.assets)})",
+            header_h=40,
+            border_color=BORDER_HIGHLIGHT,
+            border_radius=8,
+            backdrop_alpha=190,
+            backdrop_color=(8, 10, 15),
+            soft_shadow=False,
+            title_offset=(16, 9),
+        )
+
+        sub_hint = self.font_sm.render(
+            "Embedded in .txproj (Base64)  •  UUID References  •  [F2] Rename  •  [Del] Delete",
+            True,
+            TEXT_MUTED,
+        )
+        self.screen.blit(sub_hint, (hdr_rect.x + 220, hdr_rect.y + 13))
+
+        btn_close = pygame.Rect(hdr_rect.right - 84, hdr_rect.y + 7, 72, 26)
+        self.draw_button(btn_close, "Close [Esc]", accent=ACCENT_RED)
+        buttons.append((btn_close, lambda: setattr(self, "assets_modal_open", False)))
+
+        # Left Column: Asset Import/Delete + Kind Filters + Scrollable Asset List
+        left_w = 340
+        left_rect = pygame.Rect(mrect.x + 12, mrect.y + 50, left_w, mrect.h - 62)
+        pygame.draw.rect(self.screen, (21, 24, 33), left_rect, border_radius=6)
+        pygame.draw.rect(self.screen, BORDER_SUBTLE, left_rect, width=1, border_radius=6)
+
+        btn_imp_w = left_rect.w - 102
+        btn_imp = pygame.Rect(left_rect.x + 8, left_rect.y + 8, btn_imp_w, 26)
+        btn_del = pygame.Rect(btn_imp.right + 6, left_rect.y + 8, 80, 26)
+        self.draw_button(btn_imp, "+ Import Asset...", accent=(44, 128, 92))
+        self.draw_button(btn_del, "Delete", accent=ACCENT_RED)
+
+        def _import_asset_cb() -> None:
+            kh = self.assets_filter_kind if self.assets_filter_kind in ASSET_KINDS else None
+            self.action_import_asset(kind_hint=kh)
+
+        buttons.append((btn_imp, _import_asset_cb))
+        buttons.append((btn_del, lambda: self.action_delete_asset()))
+
+        # Category Filter Tabs
+        filter_defs = (
+            ("all", "All"),
+            ("image", "Images"),
+            ("font", "Fonts"),
+            ("text", "Text"),
+            ("binary", "Binary"),
+        )
+        tab_gap = 4
+        tab_w = (left_rect.w - 16 - tab_gap * (len(filter_defs) - 1)) // len(filter_defs)
+        tx = left_rect.x + 8
+        for fkey, flbl in filter_defs:
+            trect = pygame.Rect(tx, left_rect.y + 40, tab_w, 22)
+            is_act_tab = self.assets_filter_kind == fkey
+            self.draw_button(trect, flbl, active=is_act_tab, accent=(48, 138, 132))
+
+            def make_tab_cb(fk: str) -> Callable[[], None]:
+                def _cb() -> None:
+                    self.assets_filter_kind = fk
+                    self.assets_list_scroll = 0
+                return _cb
+
+            buttons.append((trect, make_tab_cb(fkey)))
+            tx += tab_w + tab_gap
+
+        filtered_assets = self.project.get_assets_by_kind(self.assets_filter_kind)
+        list_area = pygame.Rect(
+            left_rect.x + 4, left_rect.y + 68, left_rect.w - 8, left_rect.h - 74
+        )
+        row_h = 52
+        total_content_h = len(filtered_assets) * row_h + 8
+        self.assets_list_max_scroll = max(0, total_content_h - list_area.h)
+        self.assets_list_scroll = max(0, min(self.assets_list_max_scroll, self.assets_list_scroll))
+
+        old_clip = self.screen.get_clip()
+        self.screen.set_clip(list_area)
+
+        act_asset = self.project.active_asset
+        ay = list_area.y + 4 - self.assets_list_scroll
+        if not filtered_assets:
+            empty_msg = (
+                "No assets imported yet."
+                if self.assets_filter_kind == "all"
+                else f"No {self.assets_filter_kind} assets."
+            )
+            es = self.font_sm.render(empty_msg, True, TEXT_MUTED)
+            self.screen.blit(es, (list_area.x + 12, list_area.y + 14))
+        else:
+            for asset in filtered_assets:
+                arow = pygame.Rect(list_area.x + 4, ay, list_area.w - 12, 46)
+                is_sel = act_asset is not None and asset.id == act_asset.id
+                hovered = arow.collidepoint(self.mouse_pos) and list_area.collidepoint(self.mouse_pos)
+                bg_c = (42, 54, 76) if is_sel else ((34, 39, 54) if hovered else (27, 31, 42))
+                pygame.draw.rect(self.screen, bg_c, arow, border_radius=5)
+                pygame.draw.rect(
+                    self.screen,
+                    ACCENT_BLUE if is_sel else (BORDER_HIGHLIGHT if hovered else BORDER_SUBTLE),
+                    arow,
+                    width=2 if is_sel else 1,
+                    border_radius=5,
+                )
+
+                icon_rect = pygame.Rect(arow.x + 5, arow.y + 5, 36, 36)
+                self._draw_asset_icon(icon_rect, asset)
+
+                text_x = icon_rect.right + 8
+                text_w = arow.right - text_x - 8
+                if (
+                    self.text_edit is not None
+                    and self.text_edit[0] == "asset_name"
+                    and self.text_edit[1] == asset.id
+                ):
+                    erect = pygame.Rect(text_x, arow.y + 4, text_w, 20)
+                    self.draw_text_input(erect, self.text_edit[2], font=self.font_bold)
+                else:
+                    disp_name = asset.name[:28] + ("..." if len(asset.name) > 28 else "")
+                    ntxt = self.font_bold.render(
+                        disp_name, True, TEXT_MAIN if is_sel else (210, 215, 228)
+                    )
+                    self.screen.blit(ntxt, (text_x, arow.y + 5))
+
+                uses = self.project.get_asset_usage_count(asset.id)
+                meta_str = f"{asset.kind.upper()}  •  {self._format_byte_size(asset.size_bytes)}"
+                mtxt = self.font_sm.render(meta_str, True, TEXT_MUTED)
+                self.screen.blit(mtxt, (text_x, arow.y + 25))
+
+                if uses > 0:
+                    utxt = self.font_sm.render(f"{uses} use{'s' if uses != 1 else ''}", True, (110, 212, 188))
+                    self.screen.blit(utxt, (arow.right - utxt.get_width() - 8, arow.y + 25))
+
+                def make_sel_asset_cb(aid: str) -> Callable[[], None]:
+                    def _cb() -> None:
+                        self.project.active_asset_id = aid
+                    return _cb
+
+                if list_area.colliderect(arow):
+                    buttons.append((arow, make_sel_asset_cb(asset.id)))
+                ay += row_h
+
+        self.screen.set_clip(old_clip)
+        self.draw_vertical_scrollbar(
+            list_area.right - 5,
+            list_area.y + 2,
+            list_area.h - 4,
+            self.assets_list_scroll,
+            self.assets_list_max_scroll,
+            list_area.h,
+            total_content_h,
+        )
+
+        # Right Column: Selected Asset Details, Metadata & Live Preview
+        right_rect = pygame.Rect(
+            left_rect.right + 12,
+            mrect.y + 50,
+            mrect.w - left_w - 36,
+            mrect.h - 62,
+        )
+        pygame.draw.rect(self.screen, (21, 24, 33), right_rect, border_radius=6)
+        pygame.draw.rect(self.screen, BORDER_SUBTLE, right_rect, width=1, border_radius=6)
+
+        if act_asset is None:
+            msg1 = self.font_md.render(
+                "No asset selected.",
+                True,
+                TEXT_MAIN,
+            )
+            msg2 = self.font_sm.render(
+                "Click '+ Import Asset...' to embed images, fonts, text, or binary files.",
+                True,
+                TEXT_MUTED,
+            )
+            msg3 = self.font_sm.render(
+                "Assets are saved as base64 inside .txproj and referenced by asset://<uuid>.",
+                True,
+                TEXT_MUTED,
+            )
+            self.screen.blit(msg1, (right_rect.x + 22, right_rect.y + 34))
+            self.screen.blit(msg2, (right_rect.x + 22, right_rect.y + 62))
+            self.screen.blit(msg3, (right_rect.x + 22, right_rect.y + 84))
+            return buttons
+
+        # Header Bar for Selected Asset
+        ahdr = pygame.Rect(right_rect.x + 10, right_rect.y + 8, right_rect.w - 20, 34)
+        pygame.draw.rect(self.screen, (30, 35, 48), ahdr, border_radius=5)
+        disp_title = act_asset.name[:24] + ("..." if len(act_asset.name) > 24 else "")
+        lbl_a = self.font_bold.render(disp_title, True, TEXT_MAIN)
+        self.screen.blit(lbl_a, (ahdr.x + 10, ahdr.y + 8))
+
+        btn_exp = pygame.Rect(ahdr.right - 76, ahdr.y + 4, 70, 26)
+        btn_rep = pygame.Rect(btn_exp.left - 84, ahdr.y + 4, 78, 26)
+        btn_ren = pygame.Rect(btn_rep.left - 90, ahdr.y + 4, 84, 26)
+        self.draw_button(btn_ren, "Rename [F2]")
+        self.draw_button(btn_rep, "Replace...", accent=(56, 118, 178))
+        self.draw_button(btn_exp, "Export...", accent=(168, 102, 48))
+        buttons.append(
+            (btn_ren, lambda aid=act_asset.id, aname=act_asset.name: setattr(self, "text_edit", ("asset_name", aid, aname)))
+        )
+        buttons.append((btn_rep, lambda aid=act_asset.id: self.action_replace_asset(aid)))
+        buttons.append((btn_exp, lambda aid=act_asset.id: self.action_export_asset(aid)))
+
+        # Metadata Card
+        meta_rect = pygame.Rect(right_rect.x + 10, ahdr.bottom + 8, right_rect.w - 20, 118)
+        pygame.draw.rect(self.screen, (17, 19, 26), meta_rect, border_radius=5)
+        pygame.draw.rect(self.screen, BORDER_DARK, meta_rect, width=1, border_radius=5)
+
+        uses = self.project.get_asset_usage_count(act_asset.id)
+        my = meta_rect.y + 8
+        for k_lbl, v_txt, v_col in (
+            ("UUID:", act_asset.id, TEXT_ACCENT),
+            ("URL:", act_asset.asset_url, (110, 212, 188)),
+            (
+                "Info:",
+                f"{act_asset.filename[:28]}  •  {self._format_byte_size(act_asset.size_bytes)}  •  Used by {uses} node{'s' if uses != 1 else ''}",
+                TEXT_MAIN,
+            ),
+        ):
+            kl = self.font_sm.render(k_lbl, True, TEXT_MUTED)
+            vl = self.font_sm.render(v_txt, True, v_col)
+            self.screen.blit(kl, (meta_rect.x + 10, my))
+            self.screen.blit(vl, (meta_rect.x + 56, my))
+            my += 21
+
+        # Kind selector buttons inside metadata card
+        kl_type = self.font_sm.render("Type:", True, TEXT_MUTED)
+        self.screen.blit(kl_type, (meta_rect.x + 10, my + 4))
+        kx = meta_rect.x + 56
+        for kopt in ASSET_KINDS:
+            _, kcol = self._asset_kind_style(kopt)
+            krect = pygame.Rect(kx, my + 1, 64, 22)
+            self.draw_button(krect, kopt.title(), active=(act_asset.kind == kopt), accent=kcol)
+
+            def make_kind_cb(aid: str, nk: str) -> Callable[[], None]:
+                def _cb() -> None:
+                    self.action_set_asset_kind(aid, nk)
+                return _cb
+
+            buttons.append((krect, make_kind_cb(act_asset.id, kopt)))
+            kx += 70
+
+        # Preview Card
+        prev_rect = pygame.Rect(
+            right_rect.x + 10,
+            meta_rect.bottom + 8,
+            right_rect.w - 20,
+            right_rect.bottom - meta_rect.bottom - 18,
+        )
+        pygame.draw.rect(self.screen, (17, 19, 26), prev_rect, border_radius=5)
+        pygame.draw.rect(self.screen, BORDER_DARK, prev_rect, width=1, border_radius=5)
+
+        prev_hdr = self.font_sm.render("PREVIEW", True, TEXT_MUTED)
+        self.screen.blit(prev_hdr, (prev_rect.x + 10, prev_rect.y + 6))
+
+        body_rect = pygame.Rect(prev_rect.x + 10, prev_rect.y + 26, prev_rect.w - 20, prev_rect.h - 36)
+        if act_asset.kind in ("image", "font"):
+            psurf, pinfo = self._get_asset_preview_surface(act_asset, body_rect.w, body_rect.h)
+            if pinfo:
+                pi_s = self.font_sm.render(pinfo[:48], True, TEXT_MUTED)
+                self.screen.blit(pi_s, (prev_rect.right - pi_s.get_width() - 10, prev_rect.y + 6))
+            if psurf is not None:
+                pw, ph = psurf.get_size()
+                px = body_rect.x + (body_rect.w - pw) // 2
+                py = body_rect.y + (body_rect.h - ph) // 2
+                if act_asset.kind == "image":
+                    cb_rect = pygame.Rect(px, py, pw, ph)
+                    pclip = self.screen.get_clip()
+                    self.screen.set_clip(cb_rect)
+                    for cy in range(cb_rect.y, cb_rect.bottom, self.checker_surf.get_height()):
+                        for cx in range(cb_rect.x, cb_rect.right, self.checker_surf.get_width()):
+                            self.screen.blit(self.checker_surf, (cx, cy))
+                    self.screen.set_clip(pclip)
+                self.screen.blit(psurf, (px, py))
+                pygame.draw.rect(self.screen, BORDER_SUBTLE, (px, py, pw, ph), width=1)
+            else:
+                no_p = self.font_sm.render(pinfo or "Preview unavailable.", True, TEXT_MUTED)
+                self.screen.blit(no_p, (body_rect.x + 8, body_rect.y + 8))
+        elif act_asset.kind == "text":
+            txt_content = act_asset.get_text()
+            lines = txt_content.splitlines()
+            info_s = self.font_sm.render(f"{len(lines)} line(s)  •  UTF-8", True, TEXT_MUTED)
+            self.screen.blit(info_s, (prev_rect.right - info_s.get_width() - 10, prev_rect.y + 6))
+            pygame.draw.rect(self.screen, (13, 15, 22), body_rect, border_radius=4)
+            pclip = self.screen.get_clip()
+            self.screen.set_clip(body_rect.inflate(-6, -4))
+            ly = body_rect.y + 6
+            max_lines = max(1, (body_rect.h - 12) // 16)
+            for ln in lines[:max_lines]:
+                ls = self.font_sm.render(ln[:74], True, (192, 226, 206))
+                self.screen.blit(ls, (body_rect.x + 8, ly))
+                ly += 16
+            if len(lines) > max_lines:
+                more_s = self.font_sm.render(f"... ({len(lines) - max_lines} more lines)", True, TEXT_MUTED)
+                self.screen.blit(more_s, (body_rect.x + 8, ly))
+            self.screen.set_clip(pclip)
+        else:
+            raw_b = act_asset.get_bytes()
+            info_s = self.font_sm.render(
+                f"{act_asset.mime_type}  •  Base64: {self._format_byte_size(len(act_asset.content_b64))}",
+                True,
+                TEXT_MUTED,
+            )
+            self.screen.blit(info_s, (prev_rect.right - info_s.get_width() - 10, prev_rect.y + 6))
+            pygame.draw.rect(self.screen, (13, 15, 22), body_rect, border_radius=4)
+            ly = body_rect.y + 8
+            hdr_b = self.font_sm.render("Binary Hex Preview (first 96 bytes):", True, TEXT_MUTED)
+            self.screen.blit(hdr_b, (body_rect.x + 10, ly))
+            ly += 20
+            sample = raw_b[:96]
+            for off in range(0, len(sample), 16):
+                chunk = sample[off : off + 16]
+                hex_part = " ".join(f"{b:02x}" for b in chunk)
+                row_s = self.font_sm.render(f"{off:04x}:  {hex_part}", True, (226, 186, 130))
+                self.screen.blit(row_s, (body_rect.x + 10, ly))
+                ly += 17
+
+        return buttons
+
+    def render_asset_picker_modal(self) -> List[Tuple[pygame.Rect, Callable[[], None]]]:
+        """
+        Renders the 'Browse...' dialog for file-dependent node parameters, allowing the user
+        to select an embedded project asset (saved as 'asset://<uuid>') or click
+        'Use external file' (saved as a regular file path).
+        """
+        state = self.asset_picker_state
+        if state is None:
+            return []
+
+        buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
+        mrect = self.rect_asset_picker_modal
+        plbl = str(state.get("param_label", "File"))
+        expected_kind = str(state.get("expected_kind", "image"))
+        show_all = bool(state.get("show_all_kinds", False))
+        selected_id = state.get("selected_asset_id")
+
+        hdr_rect = self.draw_modal_window(
+            mrect,
+            f"SELECT ASSET — {plbl}",
+            header_h=40,
+            border_color=ACCENT_BLUE,
+            border_radius=8,
+            backdrop_alpha=190,
+            backdrop_color=(8, 10, 15),
+            soft_shadow=False,
+            title_offset=(16, 9),
+        )
+
+        btn_close = pygame.Rect(hdr_rect.right - 84, hdr_rect.y + 7, 72, 26)
+        self.draw_button(btn_close, "Close [Esc]", accent=ACCENT_RED)
+        buttons.append((btn_close, lambda: setattr(self, "asset_picker_state", None)))
+
+        # Top Filter & Quick Import Bar
+        matching_assets = self.project.get_assets_by_kind(expected_kind)
+        all_assets = list(self.project.assets)
+        visible_assets = all_assets if show_all else matching_assets
+
+        bar_y = mrect.y + 50
+        kind_plural = {
+            "image": "Images",
+            "font": "Fonts",
+            "text": "Text",
+            "binary": "Binary",
+        }.get(expected_kind, expected_kind.title())
+
+        btn_match = pygame.Rect(mrect.x + 14, bar_y, 134, 26)
+        btn_all = pygame.Rect(btn_match.right + 6, bar_y, 118, 26)
+        btn_import = pygame.Rect(mrect.right - 166, bar_y, 152, 26)
+
+        self.draw_button(
+            btn_match,
+            f"{kind_plural} ({len(matching_assets)})",
+            active=(not show_all),
+            accent=(48, 138, 132),
+        )
+        self.draw_button(
+            btn_all,
+            f"All Assets ({len(all_assets)})",
+            active=show_all,
+            accent=(48, 138, 132),
+        )
+        self.draw_button(btn_import, "+ Import New Asset...", accent=(44, 128, 92))
+
+        def _show_matching() -> None:
+            if self.asset_picker_state is not None:
+                self.asset_picker_state["show_all_kinds"] = False
+                self.asset_picker_state["scroll"] = 0
+
+        def _show_all() -> None:
+            if self.asset_picker_state is not None:
+                self.asset_picker_state["show_all_kinds"] = True
+                self.asset_picker_state["scroll"] = 0
+
+        def _import_in_picker() -> None:
+            imported = self.action_import_asset(kind_hint=expected_kind)
+            if imported is not None and self.asset_picker_state is not None:
+                self.asset_picker_state["selected_asset_id"] = imported.id
+                if imported.kind != expected_kind:
+                    self.asset_picker_state["show_all_kinds"] = True
+
+        buttons.append((btn_match, _show_matching))
+        buttons.append((btn_all, _show_all))
+        buttons.append((btn_import, _import_in_picker))
+
+        # Scrollable Embedded Assets List
+        list_area = pygame.Rect(mrect.x + 14, bar_y + 34, mrect.w - 28, mrect.h - 144)
+        pygame.draw.rect(self.screen, (17, 19, 26), list_area, border_radius=6)
+        pygame.draw.rect(self.screen, BORDER_SUBTLE, list_area, width=1, border_radius=6)
+
+        row_h = 52
+        total_h = len(visible_assets) * row_h + 10
+        max_scroll = max(0, total_h - list_area.h)
+        state["max_scroll"] = max_scroll
+        scroll = max(0, min(max_scroll, int(state.get("scroll", 0))))
+        state["scroll"] = scroll
+
+        old_clip = self.screen.get_clip()
+        self.screen.set_clip(list_area)
+
+        if not visible_assets:
+            empty_1 = self.font_md.render(
+                f"No embedded {kind_plural.lower()} in this project yet.",
+                True,
+                TEXT_MAIN,
+            )
+            empty_2 = self.font_sm.render(
+                "Click '+ Import New Asset...' to embed one, or click 'Use external file' below.",
+                True,
+                TEXT_MUTED,
+            )
+            self.screen.blit(empty_1, (list_area.x + 18, list_area.y + 24))
+            self.screen.blit(empty_2, (list_area.x + 18, list_area.y + 50))
+        else:
+            ry = list_area.y + 6 - scroll
+            for asset in visible_assets:
+                arow = pygame.Rect(list_area.x + 6, ry, list_area.w - 16, 46)
+                is_sel = selected_id == asset.id
+                hovered = arow.collidepoint(self.mouse_pos) and list_area.collidepoint(self.mouse_pos)
+                bg_c = (42, 56, 80) if is_sel else ((32, 37, 50) if hovered else (25, 29, 40))
+                pygame.draw.rect(self.screen, bg_c, arow, border_radius=5)
+                pygame.draw.rect(
+                    self.screen,
+                    ACCENT_BLUE if is_sel else (BORDER_HIGHLIGHT if hovered else BORDER_SUBTLE),
+                    arow,
+                    width=2 if is_sel else 1,
+                    border_radius=5,
+                )
+
+                icon_rect = pygame.Rect(arow.x + 5, arow.y + 5, 36, 36)
+                self._draw_asset_icon(icon_rect, asset)
+
+                tx = icon_rect.right + 10
+                name_s = self.font_bold.render(
+                    asset.name[:42] + ("..." if len(asset.name) > 42 else ""),
+                    True,
+                    TEXT_MAIN,
+                )
+                self.screen.blit(name_s, (tx, arow.y + 5))
+
+                sub_s = self.font_sm.render(
+                    f"{asset.kind.upper()}  •  {self._format_byte_size(asset.size_bytes)}  •  asset://{asset.id[:12]}...",
+                    True,
+                    TEXT_MUTED,
+                )
+                self.screen.blit(sub_s, (tx, arow.y + 25))
+
+                btn_pick_row = pygame.Rect(arow.right - 66, arow.y + 10, 58, 26)
+                if is_sel or hovered:
+                    self.draw_button(btn_pick_row, "Select", active=is_sel, accent=(44, 128, 92))
+
+                if list_area.colliderect(arow):
+                    def make_picker_row_cbs(aid: str) -> Tuple[Callable[[], None], Callable[[], None]]:
+                        def _select_asset_row() -> None:
+                            now = time.time()
+                            if (
+                                self._last_asset_picker_click is not None
+                                and self._last_asset_picker_click[0] == aid
+                                and (now - self._last_asset_picker_click[1]) <= 0.4
+                            ):
+                                self._last_asset_picker_click = None
+                                self.action_apply_asset_picker_selection(aid)
+                                return
+                            self._last_asset_picker_click = (aid, now)
+                            if self.asset_picker_state is not None:
+                                self.asset_picker_state["selected_asset_id"] = aid
+
+                        def _apply_asset_row() -> None:
+                            self.action_apply_asset_picker_selection(aid)
+
+                        return _select_asset_row, _apply_asset_row
+
+                    cb_row, cb_apply = make_picker_row_cbs(asset.id)
+                    if is_sel or hovered:
+                        buttons.append((btn_pick_row, cb_apply))
+                        sel_part = pygame.Rect(arow.x, arow.y, btn_pick_row.left - arow.x - 4, arow.h)
+                        buttons.append((sel_part, cb_row))
+                    else:
+                        buttons.append((arow, cb_row))
+
+                ry += row_h
+
+        self.screen.set_clip(old_clip)
+        self.draw_vertical_scrollbar(
+            list_area.right - 5,
+            list_area.y + 2,
+            list_area.h - 4,
+            scroll,
+            max_scroll,
+            list_area.h,
+            total_h,
+        )
+
+        # Footer Bar: 'Use external file' (left) + 'Cancel' & 'Use Selected Asset' (right)
+        foot_y = mrect.bottom - 44
+        btn_ext = pygame.Rect(mrect.x + 14, foot_y, 152, 30)
+        btn_use = pygame.Rect(mrect.right - 160, foot_y, 146, 30)
+        btn_cancel = pygame.Rect(btn_use.left - 84, foot_y, 76, 30)
+
+        self.draw_button(btn_ext, "Use external file", accent=(168, 102, 48))
+        self.draw_button(btn_cancel, "Cancel")
+        has_valid_sel = bool(selected_id and self.project.get_asset(str(selected_id)) is not None)
+        self.draw_button(
+            btn_use,
+            "Use Selected Asset",
+            active=has_valid_sel,
+            accent=(44, 128, 92),
+        )
+
+        def _use_external_file_cb() -> None:
+            self.action_apply_asset_picker_external_file()
+
+        def _use_selected_asset_cb() -> None:
+            self.action_apply_asset_picker_selection()
+
+        def _cancel_asset_picker_cb() -> None:
+            self.asset_picker_state = None
+
+        buttons.append((btn_ext, _use_external_file_cb))
+        buttons.append((btn_cancel, _cancel_asset_picker_cb))
+        buttons.append((btn_use, _use_selected_asset_cb))
+
+        return buttons
+
+    # -----------------------------------------------------------------------
     # Custom Size Modal Window
     # -----------------------------------------------------------------------
 
@@ -6678,6 +7754,8 @@ class TexturangApp(UIFramework):
         node_ctx_buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
         modal_buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
         modal_rgb_sliders: List[Tuple[int, pygame.Rect]] = []
+        assets_modal_buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
+        asset_picker_buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
         custom_size_buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
         render_jobs_buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
         progress_dialog_buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
@@ -6700,6 +7778,8 @@ class TexturangApp(UIFramework):
         tree_ctx_buttons = self.render_tree_context_menu()
         node_ctx_buttons = self.render_node_context_menu()
         modal_buttons, modal_rgb_sliders = self.render_palettes_modal()
+        assets_modal_buttons = self.render_assets_modal()
+        asset_picker_buttons = self.render_asset_picker_modal()
         custom_size_buttons = self.render_custom_size_modal()
         render_jobs_buttons = self.render_render_jobs_modal()
         progress_dialog_buttons = self.render_progress_dialog()
@@ -6761,7 +7841,12 @@ class TexturangApp(UIFramework):
                                 not has_cmd_mod
                                 and event.unicode
                                 and event.unicode.isprintable()
-                                and len(cur_s) < (128 if kind in ("node_param_path", "node_param_text") else 28)
+                                and len(cur_s)
+                                < (
+                                    128
+                                    if kind in ("node_param_path", "node_param_text")
+                                    else (64 if kind == "asset_name" else 28)
+                                )
                             ):
                                 if kind == "node_param_float":
                                     if event.unicode in "0123456789.-+eE,":
@@ -6911,15 +7996,33 @@ class TexturangApp(UIFramework):
                     elif event.key == pygame.K_DELETE:
                         self.action_trigger_delete()
                     elif event.key == pygame.K_BACKSPACE:
-                        if self.palettes_modal_open or self.rect_graph_panel.collidepoint(self.mouse_pos):
+                        if (
+                            self.palettes_modal_open
+                            or self.assets_modal_open
+                            or self.rect_graph_panel.collidepoint(self.mouse_pos)
+                        ):
                             self.action_trigger_delete()
-                    elif event.key == pygame.K_f and not self.palettes_modal_open and not self.render_jobs_modal_open:
+                    elif (
+                        event.key == pygame.K_f
+                        and not self.palettes_modal_open
+                        and not self.assets_modal_open
+                        and self.asset_picker_state is None
+                        and not self.render_jobs_modal_open
+                    ):
                         self.frame_all_nodes()
-                    elif event.key in (pygame.K_a, pygame.K_TAB) and not self.palettes_modal_open and not self.render_jobs_modal_open:
+                    elif (
+                        event.key in (pygame.K_a, pygame.K_TAB)
+                        and not self.palettes_modal_open
+                        and not self.assets_modal_open
+                        and self.asset_picker_state is None
+                        and not self.render_jobs_modal_open
+                    ):
                         self.open_add_node_menu(self.mouse_pos[0], self.mouse_pos[1])
                     elif (
                         event.key in (pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET, pygame.K_e)
                         and not self.palettes_modal_open
+                        and not self.assets_modal_open
+                        and self.asset_picker_state is None
                         and not self.render_jobs_modal_open
                         and not self.custom_size_modal_open
                         and self.get_selected_canvas_node() is not None
@@ -6948,6 +8051,11 @@ class TexturangApp(UIFramework):
                             else:
                                 self.render_progress_cancel_requested = True
                             continue
+                        if self.asset_picker_state is not None:
+                            self.asset_picker_state = None
+                            continue
+                        if self.assets_modal_open:
+                            self.assets_modal_open = False
                         if self.palettes_modal_open:
                             self.palettes_modal_open = False
                             self.active_palette_rgb_slider = None
@@ -6964,6 +8072,20 @@ class TexturangApp(UIFramework):
                         self._pending_drag_snapshot = None
 
                 elif event.type == pygame.MOUSEWHEEL:
+                    if self.asset_picker_state is not None:
+                        mrect = self.rect_asset_picker_modal
+                        if mrect.collidepoint(self.mouse_pos):
+                            cur_sc = int(self.asset_picker_state.get("scroll", 0))
+                            max_sc = int(self.asset_picker_state.get("max_scroll", 0))
+                            self.asset_picker_state["scroll"] = max(0, min(max_sc, cur_sc - event.y * 26))
+                        continue
+                    if self.assets_modal_open:
+                        mrect = self.rect_assets_modal
+                        if mrect.collidepoint(self.mouse_pos):
+                            self.assets_list_scroll = max(
+                                0, min(self.assets_list_max_scroll, self.assets_list_scroll - event.y * 26)
+                            )
+                        continue
                     if self.render_jobs_modal_open:
                         mrect = self.rect_render_jobs_modal
                         if mrect.collidepoint(self.mouse_pos):
@@ -7072,6 +8194,45 @@ class TexturangApp(UIFramework):
                                     self.render_progress_dialog_open = False
                                 continue
                             continue
+                        else:
+                            continue
+
+                    # 0d. Check Asset Picker Dialog when open
+                    if self.asset_picker_state is not None:
+                        mrect = self.rect_asset_picker_modal
+                        if event.button == 1:
+                            hit_ap_btn = False
+                            for brect, cb in asset_picker_buttons:
+                                if brect.collidepoint(event.pos):
+                                    cb()
+                                    hit_ap_btn = True
+                                    break
+                            if hit_ap_btn:
+                                continue
+                            if not mrect.collidepoint(event.pos):
+                                self.asset_picker_state = None
+                                continue
+                            continue
+                        else:
+                            continue
+
+                    # 0b. Check Assets Modal Window when open
+                    if self.assets_modal_open:
+                        mrect = self.rect_assets_modal
+                        if event.button == 1:
+                            hit_am_btn = False
+                            for brect, cb in assets_modal_buttons:
+                                if brect.collidepoint(event.pos):
+                                    cb()
+                                    hit_am_btn = True
+                                    break
+                            if hit_am_btn:
+                                continue
+                            if not mrect.collidepoint(event.pos) and not self.rect_toolbar.collidepoint(event.pos):
+                                self.assets_modal_open = False
+                                continue
+                            if mrect.collidepoint(event.pos):
+                                continue
                         else:
                             continue
 
@@ -7593,6 +8754,8 @@ class TexturangApp(UIFramework):
             if (
                 not self.is_typing_text
                 and not self.palettes_modal_open
+                and not self.assets_modal_open
+                and self.asset_picker_state is None
                 and not self.render_jobs_modal_open
                 and self.rect_graph_panel.collidepoint(self.mouse_pos)
             ):
@@ -7627,6 +8790,8 @@ class TexturangApp(UIFramework):
             node_ctx_buttons = self.render_node_context_menu()
             self.render_tree_drag_overlay()
             modal_buttons, modal_rgb_sliders = self.render_palettes_modal()
+            assets_modal_buttons = self.render_assets_modal()
+            asset_picker_buttons = self.render_asset_picker_modal()
             custom_size_buttons = self.render_custom_size_modal()
             render_jobs_buttons = self.render_render_jobs_modal()
             progress_dialog_buttons = self.render_progress_dialog()

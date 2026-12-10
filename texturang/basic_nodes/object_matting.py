@@ -87,7 +87,7 @@ def eval_object_matting(
             model_path = str(val).strip()
             break
 
-    session = load_cached_onnx_session(model_path)
+    session = load_cached_onnx_session(model_path, assets=params.get("_assets"))
     if session is None:
         if src_in.ndim == 3 and src_in.shape[2] == 4:
             alpha_in = _resize_mask_array(

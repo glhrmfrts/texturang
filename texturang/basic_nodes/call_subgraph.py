@@ -108,6 +108,7 @@ def eval_call_subgraph(
         palettes=params.get("_palettes"),
         subgraphs_raw=subgraphs_list,
         call_stack=call_stack,
+        assets=params.get("_assets"),
     )
 
 

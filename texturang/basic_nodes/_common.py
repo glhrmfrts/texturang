@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import io
 import math
 import os
 import random
@@ -10,7 +12,14 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage
 
-from texturang.model import ParamDef, PortDef, RGB
+from texturang.model import (
+    ParamDef,
+    PortDef,
+    ProjectAsset,
+    RGB,
+    is_asset_url,
+    parse_asset_url,
+)
 from texturang.nodes import (
     NodeTypeSpec,
     apply_xy_offset,
@@ -260,12 +269,57 @@ def _to_point_array(data: Any) -> np.ndarray:
 
 
 _IMAGE_CACHE: Dict[str, Tuple[float, Image.Image]] = {}
+_ASSET_IMAGE_CACHE: Dict[Tuple[str, bytes], Image.Image] = {}
 
 
-def load_cached_image(path_str: str) -> Optional[Image.Image]:
-    """Loads an image from disk using Pillow with mtime-based memory caching."""
+def resolve_asset(path_or_url: str, assets: Optional[Any] = None) -> Optional[ProjectAsset]:
+    """Resolves an 'asset://<uuid>' URL against a dict/list of ProjectAsset objects or dicts."""
+    asset_id = parse_asset_url(path_or_url)
+    if not asset_id or not assets:
+        return None
+    if isinstance(assets, dict):
+        item = assets.get(asset_id)
+        if isinstance(item, ProjectAsset):
+            return item
+        if isinstance(item, dict):
+            return ProjectAsset.from_dict(item)
+        return None
+    if isinstance(assets, (list, tuple)):
+        for item in assets:
+            if isinstance(item, ProjectAsset) and item.id == asset_id:
+                return item
+            if isinstance(item, dict) and str(item.get("id", "")) == asset_id:
+                return ProjectAsset.from_dict(item)
+    return None
+
+
+def load_cached_image(path_str: str, assets: Optional[Any] = None) -> Optional[Image.Image]:
+    """Loads an image from an embedded 'asset://' URL or disk path using Pillow with caching."""
     if not path_str:
         return None
+    if is_asset_url(path_str):
+        asset = resolve_asset(path_str, assets)
+        if asset is None:
+            return None
+        raw_bytes = asset.get_bytes()
+        if not raw_bytes:
+            return None
+        digest = hashlib.sha1(raw_bytes).digest()
+        cache_key = (asset.id, digest)
+        cached = _ASSET_IMAGE_CACHE.get(cache_key)
+        if cached is not None:
+            return cached.copy()
+        try:
+            if len(_ASSET_IMAGE_CACHE) > 64:
+                _ASSET_IMAGE_CACHE.clear()
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                img.load()
+                loaded = img.convert("RGBA")
+                _ASSET_IMAGE_CACHE[cache_key] = loaded
+                return loaded.copy()
+        except Exception:
+            return None
+
     p = Path(path_str)
     if not p.is_file():
         return None
@@ -286,12 +340,35 @@ def load_cached_image(path_str: str) -> Optional[Image.Image]:
 
 
 _ONNX_SESSION_CACHE: Dict[str, Tuple[float, Any]] = {}
+_ASSET_ONNX_SESSION_CACHE: Dict[Tuple[str, bytes], Any] = {}
 
 
-def load_cached_onnx_session(path_str: str) -> Optional[Any]:
-    """Loads an ONNX model using onnxruntime with mtime-based memory caching."""
+def load_cached_onnx_session(path_str: str, assets: Optional[Any] = None) -> Optional[Any]:
+    """Loads an ONNX model from an embedded 'asset://' URL or disk path using onnxruntime."""
     if not path_str:
         return None
+    if is_asset_url(path_str):
+        asset = resolve_asset(path_str, assets)
+        if asset is None:
+            return None
+        raw_bytes = asset.get_bytes()
+        if not raw_bytes:
+            return None
+        try:
+            import onnxruntime as ort
+
+            digest = hashlib.sha1(raw_bytes).digest()
+            cache_key = (asset.id, digest)
+            if cache_key in _ASSET_ONNX_SESSION_CACHE:
+                return _ASSET_ONNX_SESSION_CACHE[cache_key]
+            if len(_ASSET_ONNX_SESSION_CACHE) > 8:
+                _ASSET_ONNX_SESSION_CACHE.clear()
+            sess = ort.InferenceSession(raw_bytes, providers=["CPUExecutionProvider"])
+            _ASSET_ONNX_SESSION_CACHE[cache_key] = sess
+            return sess
+        except Exception:
+            return None
+
     p = Path(path_str)
     if not p.is_file():
         return None
