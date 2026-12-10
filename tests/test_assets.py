@@ -487,6 +487,62 @@ class TestAssetsUIAndBrowsePicker(unittest.TestCase):
         self.assertEqual(rebuilt, [])
         self.assertEqual(app._watched_file_states, {})
 
+    def test_import_asset_only_project_shows_warning_dialog_and_imports_on_yes(self):
+        app, _ = self._make_app("ReadImage")
+        self.assertEqual(len(app.project.assets), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            asset_proj_path = Path(tmp) / "assets_pack.txproj"
+            asset_only = Project(name="AssetPack", textures=[])
+            a1 = ProjectAsset.from_bytes(_make_png_bytes((20, 40, 220, 255)), "sky.png", kind="image")
+            a2 = ProjectAsset.from_bytes(b"hello shader", "notes.txt", kind="text")
+            asset_only.add_asset(a1)
+            asset_only.add_asset(a2)
+            asset_only.save_to_file(asset_proj_path)
+
+            # 1. Trigger Import Project -> opens warning dialog, does not import yet
+            with patch.object(app, "_run_native_file_dialog", return_value=str(asset_proj_path)):
+                app.action_import_project()
+
+            self.assertIsNotNone(app.confirm_dialog_state)
+            self.assertIn("ASSET-ONLY", app.confirm_dialog_state["title"])
+            self.assertEqual(len(app.project.assets), 0)
+
+            # 2. Pressing 'No' closes dialog without importing
+            dlg_btns = app.render_confirm_dialog()
+            no_cb = next((cb for _, cb in dlg_btns if "_confirm_no_cb" in cb.__qualname__), None)
+            self.assertIsNotNone(no_cb)
+            no_cb()
+            self.assertIsNone(app.confirm_dialog_state)
+            self.assertEqual(len(app.project.assets), 0)
+
+            # 3. Trigger Import Project again and press 'Yes' -> imports the assets
+            with patch.object(app, "_run_native_file_dialog", return_value=str(asset_proj_path)):
+                app.action_import_project()
+            self.assertIsNotNone(app.confirm_dialog_state)
+
+            dlg_btns = app.render_confirm_dialog()
+            yes_cb = next((cb for _, cb in dlg_btns if "_confirm_yes_cb" in cb.__qualname__), None)
+            self.assertIsNotNone(yes_cb)
+            yes_cb()
+
+            self.assertIsNone(app.confirm_dialog_state)
+            self.assertEqual(len(app.project.assets), 2)
+            self.assertIsNotNone(app.project.get_asset(a1.id))
+            self.assertIsNotNone(app.project.get_asset(a2.id))
+
+            # Undo reverts the asset-only import
+            app.action_undo()
+            self.assertEqual(len(app.project.assets), 0)
+
+            # 4. Completely empty project (0 textures, 0 assets) does not open dialog
+            empty_path = Path(tmp) / "empty.txproj"
+            Project(name="EmptyProj", textures=[]).save_to_file(empty_path)
+            with patch.object(app, "_run_native_file_dialog", return_value=str(empty_path)):
+                app.action_import_project()
+            self.assertIsNone(app.confirm_dialog_state)
+            self.assertEqual(len(app.project.assets), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

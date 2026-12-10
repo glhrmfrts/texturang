@@ -202,6 +202,9 @@ class TexturangApp(UIFramework):
         self.asset_picker_state: Optional[Dict[str, Any]] = None
         self._last_asset_picker_click: Optional[Tuple[str, float]] = None
 
+        # Confirmation / Warning Dialog state
+        self.confirm_dialog_state: Optional[Dict[str, Any]] = None
+
         # Custom Size Modal Window state
         self.custom_size_modal_open: bool = False
         self.custom_size_w_str: str = "512"
@@ -733,6 +736,7 @@ class TexturangApp(UIFramework):
         self.asset_preview_surfaces.clear()
         self.assets_modal_open = False
         self.asset_picker_state = None
+        self.confirm_dialog_state = None
         for tex in self.project.textures:
             self._max_revision_by_tex[tex.id] = tex.revision
             self._request_texture_rebuild(tex, fast_preview_first=False)
@@ -883,6 +887,28 @@ class TexturangApp(UIFramework):
         except Exception as exc:
             self.set_toast(f"Failed to load project: {exc}")
 
+    def _finalize_import_project(self, other_project: Project, path: Path) -> None:
+        assets_before = len(self.project.assets)
+        self.push_undo_snapshot(f"Import {other_project.name}")
+        imported = self.project.import_project(other_project)
+        assets_added = len(self.project.assets) - assets_before
+        for tex in imported:
+            self._max_revision_by_tex[tex.id] = tex.revision
+            self._request_texture_rebuild(tex, fast_preview_first=False)
+        if any(getattr(t, "is_subgraph", False) for t in imported) and self.project.active_texture:
+            self._request_texture_rebuild(self.project.active_texture, fast_preview_first=False)
+        self._sync_recent_nodes_from_project()
+        if imported and assets_added > 0:
+            self.set_toast(
+                f"Imported {len(imported)} texture graph(s) and {assets_added} asset(s) from {path}"
+            )
+        elif imported:
+            self.set_toast(f"Imported {len(imported)} texture graph(s) from {path}")
+        elif assets_added > 0:
+            self.set_toast(f"Imported {assets_added} asset(s) from {path}")
+        else:
+            self.set_toast(f"No new assets to import from {path.name} (already present).")
+
     def action_import_project(self) -> None:
         self.exit_text_edit_state()
         out_dir = default_projects_dir()
@@ -902,17 +928,24 @@ class TexturangApp(UIFramework):
         try:
             other_project = Project.load_from_file(path)
             if not other_project.textures:
-                self.set_toast(f"No texture graphs found in {path.name}")
+                if other_project.assets:
+                    n_assets = len(other_project.assets)
+                    self.open_confirm_dialog(
+                        title="WARNING — ASSET-ONLY PROJECT",
+                        message_lines=[
+                            f"'{path.name}' contains no texture graphs.",
+                            f"It only has {n_assets} embedded asset{'s' if n_assets != 1 else ''}.",
+                            "Do you want to import the asset-only project?",
+                        ],
+                        on_yes=lambda op=other_project, p=path: self._finalize_import_project(op, p),
+                        accent=ACCENT_AMBER,
+                        yes_label="Yes",
+                        no_label="No",
+                    )
+                else:
+                    self.set_toast(f"No texture graphs or assets found in {path.name}")
                 return
-            self.push_undo_snapshot(f"Import {other_project.name}")
-            imported = self.project.import_project(other_project)
-            for tex in imported:
-                self._max_revision_by_tex[tex.id] = tex.revision
-                self._request_texture_rebuild(tex, fast_preview_first=False)
-            if any(getattr(t, "is_subgraph", False) for t in imported) and self.project.active_texture:
-                self._request_texture_rebuild(self.project.active_texture, fast_preview_first=False)
-            self._sync_recent_nodes_from_project()
-            self.set_toast(f"Imported {len(imported)} texture graph(s) from {path}")
+            self._finalize_import_project(other_project, path)
         except Exception as exc:
             self.set_toast(f"Failed to import project: {exc}")
 
@@ -1157,6 +1190,41 @@ class TexturangApp(UIFramework):
     def rect_render_progress_dialog(self) -> pygame.Rect:
         dw, dh = 520, 220
         return pygame.Rect((self.win_w - dw) // 2, (self.win_h - dh) // 2, dw, dh)
+
+    @property
+    def rect_confirm_dialog(self) -> pygame.Rect:
+        dw, dh = 480, 210
+        return pygame.Rect((self.win_w - dw) // 2, (self.win_h - dh) // 2, dw, dh)
+
+    def open_confirm_dialog(
+        self,
+        title: str,
+        message_lines: List[str],
+        on_yes: Callable[[], None],
+        on_no: Optional[Callable[[], None]] = None,
+        *,
+        accent: RGB = ACCENT_AMBER,
+        yes_label: str = "Yes",
+        no_label: str = "No",
+    ) -> None:
+        self.confirm_dialog_state = {
+            "title": str(title),
+            "message_lines": list(message_lines),
+            "on_yes": on_yes,
+            "on_no": on_no,
+            "accent": accent,
+            "yes_label": str(yes_label),
+            "no_label": str(no_label),
+        }
+
+    def close_confirm_dialog(self, confirmed: bool = False) -> None:
+        state = self.confirm_dialog_state
+        self.confirm_dialog_state = None
+        if not state:
+            return
+        cb = state.get("on_yes") if confirmed else state.get("on_no")
+        if callable(cb):
+            cb()
 
     def action_open_assets_modal(self) -> None:
         self.assets_modal_open = not self.assets_modal_open
@@ -6563,6 +6631,68 @@ class TexturangApp(UIFramework):
 
         return buttons
 
+    def render_confirm_dialog(self) -> List[Tuple[pygame.Rect, Callable[[], None]]]:
+        """Renders a modal warning / confirmation dialog with Yes and No actions."""
+        state = self.confirm_dialog_state
+        if state is None:
+            return []
+
+        buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
+        drect = self.rect_confirm_dialog
+        accent: RGB = state.get("accent", ACCENT_AMBER)
+        title = str(state.get("title", "CONFIRM"))
+        lines = list(state.get("message_lines", []))
+        yes_label = str(state.get("yes_label", "Yes"))
+        no_label = str(state.get("no_label", "No"))
+
+        self.draw_modal_window(
+            drect,
+            title,
+            header_h=40,
+            border_color=accent,
+            border_radius=10,
+            backdrop_alpha=185,
+            backdrop_color=(8, 9, 14),
+            soft_shadow=True,
+            title_offset=(18, 9),
+        )
+
+        # Warning icon badge
+        badge_cx = drect.x + 34
+        badge_cy = drect.y + 84
+        pygame.draw.circle(self.screen, (52, 40, 20), (badge_cx, badge_cy), 18)
+        pygame.draw.circle(self.screen, accent, (badge_cx, badge_cy), 18, width=2)
+        excl = self.font_title.render("!", True, accent)
+        self.screen.blit(excl, (badge_cx - excl.get_width() // 2, badge_cy - excl.get_height() // 2))
+
+        # Message text lines
+        ty = drect.y + 58
+        for idx, line in enumerate(lines):
+            if line:
+                col = TEXT_MAIN if idx == 0 else TEXT_MUTED
+                font = self.font_bold if idx == 0 else self.font_sm
+                lsurf = font.render(line[:64], True, col)
+                self.screen.blit(lsurf, (drect.x + 64, ty))
+            ty += 22
+
+        # Footer buttons: No / Yes
+        btn_y = drect.bottom - 44
+        btn_yes = pygame.Rect(drect.right - 104, btn_y, 88, 30)
+        btn_no = pygame.Rect(btn_yes.left - 96, btn_y, 88, 30)
+
+        self.draw_button(btn_no, no_label)
+        self.draw_button(btn_yes, yes_label, active=True, accent=(44, 128, 92))
+
+        def _confirm_yes_cb() -> None:
+            self.close_confirm_dialog(confirmed=True)
+
+        def _confirm_no_cb() -> None:
+            self.close_confirm_dialog(confirmed=False)
+
+        buttons.append((btn_no, _confirm_no_cb))
+        buttons.append((btn_yes, _confirm_yes_cb))
+        return buttons
+
     # -----------------------------------------------------------------------
     # Custom Size Modal Window
     # -----------------------------------------------------------------------
@@ -7759,6 +7889,7 @@ class TexturangApp(UIFramework):
         custom_size_buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
         render_jobs_buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
         progress_dialog_buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
+        confirm_dialog_buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
         timeline_buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
         draggable_tree_rows: List[Tuple[pygame.Rect, str, str, str]] = []
 
@@ -7783,6 +7914,7 @@ class TexturangApp(UIFramework):
         custom_size_buttons = self.render_custom_size_modal()
         render_jobs_buttons = self.render_render_jobs_modal()
         progress_dialog_buttons = self.render_progress_dialog()
+        confirm_dialog_buttons = self.render_confirm_dialog()
 
         while running:
             self.mouse_pos = pygame.mouse.get_pos()
@@ -7801,6 +7933,13 @@ class TexturangApp(UIFramework):
                     )
 
                 elif event.type == pygame.KEYDOWN:
+                    if self.confirm_dialog_state is not None:
+                        if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                            self.close_confirm_dialog(confirmed=True)
+                        elif event.key == pygame.K_ESCAPE:
+                            self.close_confirm_dialog(confirmed=False)
+                        continue
+
                     ctrl_held = bool(
                         event.mod & (pygame.KMOD_CTRL | getattr(pygame, "KMOD_GUI", 0) | getattr(pygame, "KMOD_META", 0))
                     )
@@ -8072,6 +8211,8 @@ class TexturangApp(UIFramework):
                         self._pending_drag_snapshot = None
 
                 elif event.type == pygame.MOUSEWHEEL:
+                    if self.confirm_dialog_state is not None:
+                        continue
                     if self.asset_picker_state is not None:
                         mrect = self.rect_asset_picker_modal
                         if mrect.collidepoint(self.mouse_pos):
@@ -8176,6 +8317,15 @@ class TexturangApp(UIFramework):
                         self.node_lib_search_focused = False
                     if self.fps_input_focused and not self.fps_input_rect.collidepoint(event.pos):
                         self.apply_fps_input()
+
+                    # 0f. Check Confirmation / Warning Dialog when open
+                    if self.confirm_dialog_state is not None:
+                        if event.button == 1:
+                            for brect, cb in confirm_dialog_buttons:
+                                if brect.collidepoint(event.pos):
+                                    cb()
+                                    break
+                        continue
 
                     # 0e. Check Render Progress Dialog when open
                     if self.render_progress_dialog_open:
@@ -8756,6 +8906,7 @@ class TexturangApp(UIFramework):
                 and not self.palettes_modal_open
                 and not self.assets_modal_open
                 and self.asset_picker_state is None
+                and self.confirm_dialog_state is None
                 and not self.render_jobs_modal_open
                 and self.rect_graph_panel.collidepoint(self.mouse_pos)
             ):
@@ -8795,6 +8946,7 @@ class TexturangApp(UIFramework):
             custom_size_buttons = self.render_custom_size_modal()
             render_jobs_buttons = self.render_render_jobs_modal()
             progress_dialog_buttons = self.render_progress_dialog()
+            confirm_dialog_buttons = self.render_confirm_dialog()
 
             pygame.display.flip()
             self.clock.tick(60)
